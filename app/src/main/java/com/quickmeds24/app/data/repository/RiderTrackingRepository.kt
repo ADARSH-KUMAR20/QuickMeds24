@@ -1,18 +1,22 @@
 package com.quickmeds24.app.data.repository
 
+import android.util.Log
+import com.quickmeds24.app.data.api.ApiClient
+import com.quickmeds24.app.data.api.OrderTrackingResponseDto
 import com.quickmeds24.app.data.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * RiderTrackingRepository
- * Simulates high-precision, continuous Rapido/Uber-style GPS telemetry:
- * - 20+ fine-grained road waypoints from Alpha 2 (Rider Origin) -> Alpha 2 Pharmacy (Pickup) -> Alpha 1 (Customer).
- * - Smooth 1.2s cadence simulating continuous vehicle movement.
- * - Dynamic ETA countdown timer and real-time distance remaining.
- * - Automatic triggers for "Order Picked" and "Driver Arrived" Push Notifications.
+ * - For real backend order UUIDs: polls GET /api/v1/orders/{orderId}/tracking (backed by
+ *   Shiprocket Hyperlocal v2 + BullMQ repeatable polling on Redis + PostGIS rider_snapshots).
+ * - For legacy offline order IDs (e.g. QM-8847): keeps local simulation fallback.
  */
 class RiderTrackingRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -24,39 +28,30 @@ class RiderTrackingRepository(
     val pushNotificationFlow: StateFlow<InAppPushNotification?> = _pushNotificationFlow.asStateFlow()
 
     private var activeJob: Job? = null
+    private var activeOrderId: String = ""
     private var isTrackingActive: Boolean = false
     private var isUserOnScreen: Boolean = true
     private var customBackgroundIntervalSec: Long = 10L
     private var currentWaypointIndex: Int = 0
 
+    private var hasPushedAssigned = false
     private var hasPushedPickedUp = false
     private var hasPushedArrived = false
 
+    private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
     fun isTrackingActive(): Boolean = isTrackingActive
 
-    // Rapido-Style Continuous Road Path: Alpha 2 North -> Wellness Forever (Alpha 2) -> Roundabout -> Flat 402, Alpha 1
+    private fun isBackendOrderId(orderId: String): Boolean = uuidRegex.matches(orderId.trim())
+
+    // Offline fallback simulation waypoints (used only for non-UUID legacy order IDs)
     private val waypoints = listOf(
         Waypoint(28.4830, 77.5190, TrackingStatus.RIDER_ASSIGNED, "Rider Rohit assigned in Alpha 2. Heading to store", 1, 12, 2.4, 30, false),
-        Waypoint(28.4824, 77.5185, TrackingStatus.HEADING_TO_PHARMACY, "Rider moving along Alpha 2 Sector Road", 1, 11, 2.3, 32, false),
-        Waypoint(28.4818, 77.5180, TrackingStatus.HEADING_TO_PHARMACY, "Passing Pocket F market complex", 1, 11, 2.2, 34, false),
         Waypoint(28.4812, 77.5174, TrackingStatus.HEADING_TO_PHARMACY, "Crossing Alpha 2 central avenue", 1, 10, 2.0, 31, false),
-        Waypoint(28.4805, 77.5168, TrackingStatus.HEADING_TO_PHARMACY, "Approaching Main Sector Market, Alpha 2", 1, 10, 1.9, 28, false),
-        Waypoint(28.4798, 77.5162, TrackingStatus.HEADING_TO_PHARMACY, "Turning into Wellness Forever commercial lane", 1, 9, 1.8, 25, false),
-        Waypoint(28.4790, 77.5156, TrackingStatus.HEADING_TO_PHARMACY, "Outside Shop 8, Main Sector Market", 1, 9, 1.6, 20, false),
-        Waypoint(28.4782, 77.5150, TrackingStatus.HEADING_TO_PHARMACY, "Slowing down at Wellness Forever entrance", 1, 8, 1.5, 14, false),
         Waypoint(28.4775, 77.5145, TrackingStatus.ARRIVED_AT_PHARMACY, "Arrived at Alpha 2 Pharmacy. Collecting medicines", 1, 8, 1.5, 0, false),
-        // Waypoint 9: Medicine Picked Up!
-        Waypoint(28.4775, 77.5145, TrackingStatus.MEDICINES_PICKED_UP, "Medicines verified & picked up from Alpha 2! OTP: 4821", 2, 7, 1.4, 20, true),
-        Waypoint(28.4770, 77.5140, TrackingStatus.ON_THE_WAY, "Rider Rohit departing Alpha 2 market", 2, 7, 1.3, 32, true),
-        Waypoint(28.4765, 77.5133, TrackingStatus.ON_THE_WAY, "Accelerating along connecting road to Alpha 1", 2, 6, 1.2, 36, true),
-        Waypoint(28.4760, 77.5126, TrackingStatus.ON_THE_WAY, "Approaching Alpha Sector Roundabout", 2, 5, 1.1, 30, true),
+        Waypoint(28.4775, 77.5145, TrackingStatus.MEDICINES_PICKED_UP, "Medicines verified & picked up! OTP: 4821", 2, 7, 1.4, 20, true),
         Waypoint(28.4755, 77.5120, TrackingStatus.ON_THE_WAY, "Crossing roundabout into Sector Alpha 1", 2, 5, 0.9, 28, true),
-        Waypoint(28.4750, 77.5114, TrackingStatus.ON_THE_WAY, "Entered Alpha 1 Main Gate avenue", 2, 4, 0.8, 31, true),
-        Waypoint(28.4746, 77.5110, TrackingStatus.ON_THE_WAY, "Passing Alpha 1 Commercial Belt", 2, 3, 0.6, 27, true),
-        Waypoint(28.4742, 77.5106, TrackingStatus.NEARBY, "Turning into Golf Vista residential driveway", 2, 2, 0.4, 22, true),
-        Waypoint(28.4739, 77.5102, TrackingStatus.NEARBY, "Passing Tower B main security barrier", 2, 1, 0.2, 16, true),
-        Waypoint(28.4737, 77.5100, TrackingStatus.NEARBY, "Rider Rohit reached Tower B lobby", 2, 1, 0.1, 8, true),
-        // Waypoint 19: Driver Arrived!
+        Waypoint(28.4742, 77.5106, TrackingStatus.NEARBY, "Turning into residential driveway", 2, 2, 0.4, 22, true),
         Waypoint(28.4735, 77.5098, TrackingStatus.DELIVERED, "Driver Arrived! Please share Delivery OTP: 4821", 3, 0, 0.0, 0, true)
     )
 
@@ -82,44 +77,50 @@ class RiderTrackingRepository(
         if (orderId.isBlank()) return
         isTrackingActive = true
         val lastOrderId = _telemetryFlow.value?.orderId
-        // Always reset simulation cleanly when a new order ID is placed or previous order finished
-        if (forceReset || lastOrderId != orderId || currentWaypointIndex >= waypoints.size - 1) {
+        if (forceReset || lastOrderId != orderId || activeOrderId != orderId) {
             currentWaypointIndex = 0
+            hasPushedAssigned = false
             hasPushedPickedUp = false
             hasPushedArrived = false
             _pushNotificationFlow.value = null
         }
+        activeOrderId = orderId
         restartPollingCadence(orderId)
     }
 
-    fun setScreenVisibility(isOnScreen: Boolean, orderId: String = "QM-8847") {
+    fun setScreenVisibility(isOnScreen: Boolean, orderId: String = activeOrderId) {
         this.isUserOnScreen = isOnScreen
-        if (isTrackingActive && orderId.isNotBlank()) {
-            restartPollingCadence(orderId)
+        val target = orderId.ifBlank { activeOrderId }
+        if (isTrackingActive && target.isNotBlank()) {
+            restartPollingCadence(target)
         }
     }
 
-    fun setBackgroundThrottledSeconds(seconds: Long, orderId: String = "QM-8847") {
+    fun setBackgroundThrottledSeconds(seconds: Long, orderId: String = activeOrderId) {
         this.customBackgroundIntervalSec = seconds
-        if (!isUserOnScreen && isTrackingActive && orderId.isNotBlank()) {
-            restartPollingCadence(orderId)
+        val target = orderId.ifBlank { activeOrderId }
+        if (!isUserOnScreen && isTrackingActive && target.isNotBlank()) {
+            restartPollingCadence(target)
         }
     }
 
-    fun triggerManualRefresh(orderId: String = "QM-8847") {
+    fun triggerManualRefresh(orderId: String = activeOrderId) {
         this.isUserOnScreen = true
-        if (isTrackingActive && orderId.isNotBlank()) {
-            restartPollingCadence(orderId)
+        val target = orderId.ifBlank { activeOrderId }
+        if (isTrackingActive && target.isNotBlank()) {
+            restartPollingCadence(target)
         }
     }
 
-    fun resetSimulation(orderId: String = "QM-8847") {
-        if (!isTrackingActive) return
+    fun resetSimulation(orderId: String = activeOrderId) {
+        val target = orderId.ifBlank { activeOrderId }
+        if (!isTrackingActive || target.isBlank()) return
         currentWaypointIndex = 0
+        hasPushedAssigned = false
         hasPushedPickedUp = false
         hasPushedArrived = false
         _pushNotificationFlow.value = null
-        restartPollingCadence(orderId)
+        restartPollingCadence(target)
     }
 
     fun dismissPushNotification() {
@@ -129,27 +130,191 @@ class RiderTrackingRepository(
     private fun restartPollingCadence(orderId: String) {
         activeJob?.cancel()
         if (!isTrackingActive || orderId.isBlank()) return
-        activeJob = CoroutineScope(ioDispatcher).launch {
-            while (isActive && isTrackingActive) {
-                // Continuous Rapido mode: 1200ms per micro-waypoint; Throttled: custom seconds
-                val interval = if (isUserOnScreen) 1_300L else (customBackgroundIntervalSec * 1_000L)
-                emitNextTelemetry(orderId, interval / 1000)
-                delay(interval)
+
+        if (isBackendOrderId(orderId)) {
+            activeJob = CoroutineScope(ioDispatcher).launch {
+                while (isActive && isTrackingActive) {
+                    val intervalMs = if (isUserOnScreen) 3_000L else (customBackgroundIntervalSec * 1_000L)
+                    val reachedTerminal = fetchBackendTracking(orderId, intervalMs / 1000L)
+                    if (reachedTerminal) {
+                        Log.i("QuickMedsApi", "Tracking reached terminal state for $orderId; stopping app poll.")
+                        break
+                    }
+                    delay(intervalMs)
+                }
+            }
+        } else {
+            activeJob = CoroutineScope(ioDispatcher).launch {
+                while (isActive && isTrackingActive) {
+                    val interval = if (isUserOnScreen) 1_500L else (customBackgroundIntervalSec * 1_000L)
+                    emitNextLocalTelemetry(orderId, interval / 1000)
+                    delay(interval)
+                }
             }
         }
     }
 
-    private fun emitNextTelemetry(orderId: String, currentFreqSec: Long) {
+    private suspend fun fetchBackendTracking(orderId: String, freqSec: Long): Boolean {
+        return try {
+            val dto = ApiClient.nearbyPharmaciesApi.getOrderTracking(orderId)
+            val telemetry = mapBackendDtoToTelemetry(dto, freqSec)
+            _telemetryFlow.value = telemetry
+
+            val srStatus = dto.shipment?.statusName?.uppercase(Locale.US) ?: ""
+            val riderLabel = dto.rider?.name ?: "Shiprocket rider"
+            val vehicleLabel = dto.rider?.vehicleNumber?.let { " ($it)" } ?: ""
+
+            if ((srStatus == "RIDER ASSIGNED" || srStatus == "OUT FOR PICKUP") && !hasPushedAssigned && dto.rider?.name != null) {
+                hasPushedAssigned = true
+                _pushNotificationFlow.value = InAppPushNotification(
+                    id = "push-assigned-${System.currentTimeMillis()}",
+                    title = "Rider Assigned! 🛵",
+                    message = "$riderLabel$vehicleLabel (${dto.shipment?.courierName ?: "Quick 2W"}) is heading to ${dto.pharmacy.name}.",
+                    type = PushType.ORDER_CONFIRMED
+                )
+            } else if ((srStatus == "PICKED UP" || srStatus == "OUT FOR DELIVERY") && !hasPushedPickedUp) {
+                hasPushedPickedUp = true
+                _pushNotificationFlow.value = InAppPushNotification(
+                    id = "push-picked-${System.currentTimeMillis()}",
+                    title = "Medicines Picked Up! 📦",
+                    message = "$riderLabel collected your medicines from ${dto.pharmacy.name}. Heading to ${dto.delivery.area} (~${dto.rider?.etaMinutes ?: 5} min).",
+                    type = PushType.ORDER_PICKED
+                )
+            } else if ((srStatus == "RIDER REACHED DROP" || srStatus == "DELIVERED") && !hasPushedArrived) {
+                hasPushedArrived = true
+                _pushNotificationFlow.value = InAppPushNotification(
+                    id = "push-arrived-${System.currentTimeMillis()}",
+                    title = if (srStatus == "DELIVERED") "Order Delivered! ✅" else "Rider Arrived! 📍",
+                    message = "$riderLabel reached ${dto.delivery.area}. Drop OTP: ${dto.shipment?.dropOtp ?: dto.deliveryOtp}.",
+                    type = PushType.DRIVER_ARRIVED
+                )
+            }
+
+            srStatus == "DELIVERED" || srStatus == "CANCELED" || srStatus == "CANCELLED"
+        } catch (e: Exception) {
+            Log.w("QuickMedsApi", "Tracking poll failed for $orderId: ${e.message}")
+            false
+        }
+    }
+
+    private fun mapBackendDtoToTelemetry(dto: OrderTrackingResponseDto, freqSec: Long): TrackingTelemetry {
+        val srStatus = (dto.shipment?.statusName ?: dto.orderStatus).uppercase(Locale.US)
+        val stage = (dto.shipment?.stage ?: "PRE_ASSIGNMENT").uppercase(Locale.US)
+
+        val (status, stepIndex, statusText, speedKmh, pickedUp) = when (srStatus) {
+            "ROUTING", "NEW", "SEARCHING FOR RIDER", "ACCEPTED", "PREPARING" ->
+                Five(TrackingStatus.ORDER_PLACED, 0, "Searching for nearest Shiprocket rider…", 0, false)
+            "RIDER ASSIGNED" ->
+                Five(TrackingStatus.RIDER_ASSIGNED, 1, "Rider assigned — heading to ${dto.pharmacy.name}", 24, false)
+            "OUT FOR PICKUP" ->
+                Five(TrackingStatus.HEADING_TO_PHARMACY, 1, "Heading to ${dto.pharmacy.name} for pickup", 28, false)
+            "RIDER REACHED PICKUP" ->
+                Five(TrackingStatus.ARRIVED_AT_PHARMACY, 1, "Rider arrived at ${dto.pharmacy.name} counter", 0, false)
+            "PICKED UP" ->
+                Five(TrackingStatus.MEDICINES_PICKED_UP, 2, "Medicines picked up! Starting 3 km drop", 20, true)
+            "OUT FOR DELIVERY" ->
+                Five(TrackingStatus.ON_THE_WAY, 2, "On the way to ${dto.delivery.area}", 30, true)
+            "RIDER REACHED DROP" ->
+                Five(TrackingStatus.NEARBY, 2, "Rider arrived at ${dto.delivery.area} gate", 0, true)
+            "DELIVERED", "COMPLETED" ->
+                Five(TrackingStatus.DELIVERED, 3, "Delivered at ${dto.delivery.area}!", 0, true)
+            else ->
+                Five(TrackingStatus.RIDER_ASSIGNED, 1, srStatus, 20, stage == "LAST_MILE" || stage == "TERMINAL")
+        }
+
+        val riderLat = dto.rider?.lat ?: dto.pharmacy.lat
+        val riderLng = dto.rider?.lng ?: dto.pharmacy.lng
+        val routeStart = Coordinates(dto.pharmacy.lat - 0.0065, dto.pharmacy.lng + 0.0085)
+        val pharmacyCoord = Coordinates(dto.pharmacy.lat, dto.pharmacy.lng)
+        val dropCoord = Coordinates(dto.delivery.lat, dto.delivery.lng)
+        val routeCoords = buildSmoothRoute(routeStart, pharmacyCoord, dropCoord)
+
+        val timeNow = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+
+        return TrackingTelemetry(
+            orderId = dto.orderId,
+            status = status,
+            statusText = statusText,
+            statusStepIndex = stepIndex,
+            rider = Rider(
+                id = "sr-${dto.shipment?.shiprocketShipmentId ?: 0}",
+                name = dto.rider?.name ?: "Assigning Rider…",
+                phone = dto.rider?.phone ?: "—",
+                rating = 4.9,
+                vehicleNumber = dto.rider?.vehicleNumber ?: (dto.shipment?.courierName ?: "Quick 2W"),
+                avatarUrl = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde"
+            ),
+            targetedPharmacy = TargetedPharmacy(
+                id = dto.pharmacy.id,
+                name = dto.pharmacy.name,
+                branch = dto.delivery.area,
+                distanceKm = dto.shipment?.serviceabilityDistanceKm ?: 3.0,
+                address = dto.pharmacy.address,
+                coordinates = pharmacyCoord
+            ),
+            currentLocation = Coordinates(riderLat, riderLng),
+            routeCoordinates = routeCoords,
+            isMedicinePickedUp = pickedUp,
+            pickedUpTime = if (pickedUp) timeNow else null,
+            deliveryOtp = dto.shipment?.dropOtp ?: dto.deliveryOtp,
+            etaMinutes = dto.rider?.etaMinutes ?: 0,
+            distanceRemainingKm = dto.rider?.distanceRemainingKm ?: 0.0,
+            lastUpdatedTimestamp = System.currentTimeMillis(),
+            updateFrequencySeconds = freqSec.toInt(),
+            isContinuousActive = isUserOnScreen,
+            speedKmh = speedKmh,
+            totalSecondsRemaining = (dto.rider?.etaMinutes ?: 0) * 60,
+            orderCode = dto.orderCode,
+            trackingMode = dto.mode,
+            shiprocketOrderId = dto.shipment?.shiprocketOrderId,
+            shiprocketShipmentId = dto.shipment?.shiprocketShipmentId,
+            awbCode = dto.shipment?.awbCode,
+            courierName = dto.shipment?.courierName,
+            shiprocketStatusName = dto.shipment?.statusName,
+            shiprocketStage = dto.shipment?.stage,
+            pickupOtp = dto.shipment?.pickupOtp,
+            pollCount = dto.shipment?.pollCount,
+            deliveryArea = dto.delivery.area
+        )
+    }
+
+    private fun buildSmoothRoute(
+        start: Coordinates,
+        pharmacy: Coordinates,
+        drop: Coordinates
+    ): List<Coordinates> {
+        val points = mutableListOf<Coordinates>()
+        for (i in 0..8) {
+            val t = i / 8.0
+            points.add(
+                Coordinates(
+                    start.latitude + (pharmacy.latitude - start.latitude) * t,
+                    start.longitude + (pharmacy.longitude - start.longitude) * t
+                )
+            )
+        }
+        for (i in 1..12) {
+            val t = i / 12.0
+            points.add(
+                Coordinates(
+                    pharmacy.latitude + (drop.latitude - pharmacy.latitude) * t,
+                    pharmacy.longitude + (drop.longitude - pharmacy.longitude) * t
+                )
+            )
+        }
+        return points
+    }
+
+    private fun emitNextLocalTelemetry(orderId: String, currentFreqSec: Long) {
         val wp = waypoints[currentWaypointIndex]
         val allCoordinates = waypoints.map { Coordinates(it.lat, it.lng) }
 
-        // Trigger in-app Push Notifications based on delivery milestone
-        if (wp.pickedUp && !hasPushedPickedUp && currentWaypointIndex >= 9) {
+        if (wp.pickedUp && !hasPushedPickedUp && currentWaypointIndex >= 3) {
             hasPushedPickedUp = true
             _pushNotificationFlow.value = InAppPushNotification(
                 id = "push-picked-${System.currentTimeMillis()}",
                 title = "Order Picked Up! 🛵",
-                message = "Rider Rohit collected your medicines from Wellness Forever Alpha 2. On the way to Flat 402, Alpha 1!",
+                message = "Rider collected your medicines from Wellness Forever Alpha 2.",
                 type = PushType.ORDER_PICKED
             )
         } else if (wp.status == TrackingStatus.DELIVERED && !hasPushedArrived) {
@@ -157,7 +322,7 @@ class RiderTrackingRepository(
             _pushNotificationFlow.value = InAppPushNotification(
                 id = "push-arrived-${System.currentTimeMillis()}",
                 title = "Driver Arrived! 📍",
-                message = "Rider Rohit has arrived outside Flat 402, Tower B, Alpha 1. Please share Delivery OTP: 4821 with rider.",
+                message = "Rider arrived outside Alpha 1. Please share Delivery OTP: 4821.",
                 type = PushType.DRIVER_ARRIVED
             )
         }
@@ -183,7 +348,6 @@ class RiderTrackingRepository(
             totalSecondsRemaining = wp.eta * 60
         )
 
-        // Advance to next micro-waypoint along the Rapido path
         if (currentWaypointIndex < waypoints.size - 1) {
             currentWaypointIndex++
         }
@@ -196,6 +360,14 @@ class RiderTrackingRepository(
         _telemetryFlow.value = null
         _pushNotificationFlow.value = null
     }
+
+    private data class Five(
+        val status: TrackingStatus,
+        val step: Int,
+        val text: String,
+        val speed: Int,
+        val pickedUp: Boolean
+    )
 
     private data class Waypoint(
         val lat: Double,

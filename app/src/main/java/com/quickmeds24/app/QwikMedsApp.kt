@@ -42,6 +42,8 @@ fun QwikMedsApp(
     val selectedPaymentMethod by appViewModel.selectedPaymentMethod.collectAsState()
     val activeOrderId by appViewModel.activeOrderId.collectAsState()
     val hasActiveOrder by appViewModel.hasActiveOrder.collectAsState()
+    val isProcessingOrder by appViewModel.isProcessingOrder.collectAsState()
+    val orderError by appViewModel.orderError.collectAsState()
     val showBlinkitConfirmation by appViewModel.showBlinkitConfirmation.collectAsState()
     val userPhone by appViewModel.userPhone.collectAsState()
     val deliveredOrders by appViewModel.deliveredOrders.collectAsState()
@@ -168,9 +170,25 @@ fun QwikMedsApp(
                 targetedPharmacy = targetedPharmacy,
                 selectedPaymentMethod = selectedPaymentMethod,
                 orderId = activeOrderId,
+                isProcessingOrder = isProcessingOrder,
+                orderError = orderError,
                 onPaymentMethodSelected = { appViewModel.selectPaymentMethod(it) },
                 onUpdateQuantity = { id, delta -> appViewModel.updateCartQuantity(id, delta) },
-                onProceedToPay = { appViewModel.triggerBlinkitModal() },
+                onCreateBackendOrder = { onCreated, onError ->
+                    appViewModel.createBackendOrder(onCreated, onError)
+                },
+                onConfirmBackendPayment = { order, txnRef, gatewayStatus ->
+                    appViewModel.confirmBackendPaymentAndStartRider(
+                        order = order,
+                        upiTxnRef = txnRef,
+                        gatewayStatus = gatewayStatus,
+                        onDispatched = { dispatchedOrderId ->
+                            trackingViewModel.startTracking(dispatchedOrderId, forceReset = true)
+                        },
+                        onError = { /* displayed via orderError banner */ }
+                    )
+                },
+                onClearError = { appViewModel.clearOrderError() },
                 onBack = { appViewModel.handleBackPressed() }
             )
 

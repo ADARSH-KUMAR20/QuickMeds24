@@ -1,7 +1,10 @@
 package com.quickmeds24.app.data.api
 
 import com.google.gson.annotations.SerializedName
+import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 data class HealthResponse(
@@ -99,4 +102,147 @@ interface NearbyPharmaciesApi {
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 20
     ): MedicineSearchResponse
+
+    @POST("api/v1/orders/create")
+    suspend fun createOrder(@Body request: CreateOrderRequestDto): CreateOrderResponseDto
+
+    @POST("api/v1/orders/{orderId}/confirm-payment")
+    suspend fun confirmPayment(
+        @Path("orderId") orderId: String,
+        @Body request: ConfirmPaymentRequestDto
+    ): OrderTrackingResponseDto
+
+    @GET("api/v1/orders/{orderId}/tracking")
+    suspend fun getOrderTracking(
+        @Path("orderId") orderId: String
+    ): OrderTrackingResponseDto
+
+    @POST("api/v1/orders/{orderId}/cancel")
+    suspend fun cancelOrder(
+        @Path("orderId") orderId: String
+    ): OrderTrackingResponseDto
 }
+
+data class CreateOrderItemDto(
+    @SerializedName("medicineId") val medicineId: String? = null,
+    @SerializedName("medicineName") val medicineName: String,
+    @SerializedName("composition") val composition: String? = null,
+    @SerializedName("strength") val strength: String? = null,
+    @SerializedName("quantity") val quantity: Int,
+    @SerializedName("mrp") val mrp: Double? = null,
+    @SerializedName("sellingPrice") val sellingPrice: Double
+)
+
+data class CreateOrderRequestDto(
+    @SerializedName("pharmacyId") val pharmacyId: String? = null,
+    @SerializedName("pharmacyName") val pharmacyName: String? = null,
+    @SerializedName("customerName") val customerName: String = "QuickMeds Customer",
+    @SerializedName("customerPhone") val customerPhone: String = "+919999999999",
+    @SerializedName("deliveryArea") val deliveryArea: String,
+    @SerializedName("deliveryAddressText") val deliveryAddressText: String,
+    @SerializedName("deliveryLat") val deliveryLat: Double,
+    @SerializedName("deliveryLng") val deliveryLng: Double,
+    @SerializedName("paymentMethod") val paymentMethod: String = "UPI_GPAY",
+    @SerializedName("paymentTiming") val paymentTiming: String = "PREPAID",
+    @SerializedName("items") val items: List<CreateOrderItemDto>
+)
+
+data class CreateOrderPharmacyDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("address") val address: String,
+    @SerializedName("latitude") val latitude: Double,
+    @SerializedName("longitude") val longitude: Double
+)
+
+data class CreateOrderResponseDto(
+    @SerializedName("orderId") val orderId: String,
+    @SerializedName("orderCode") val orderCode: String,
+    @SerializedName("paymentId") val paymentId: String?,
+    @SerializedName("orderStatus") val orderStatus: String,
+    @SerializedName("paymentStatus") val paymentStatus: String,
+    @SerializedName("itemsSubtotal") val itemsSubtotal: Double,
+    @SerializedName("displayDeliveryFee") val displayDeliveryFee: Double,
+    @SerializedName("deliveryFeeCharged") val deliveryFeeCharged: Double,
+    @SerializedName("totalAmount") val totalAmount: Double,
+    @SerializedName("testPaymentAmount") val testPaymentAmount: Double,
+    @SerializedName("payeeVpa") val payeeVpa: String,
+    @SerializedName("payeeName") val payeeName: String,
+    @SerializedName("deliveryOtp") val deliveryOtp: String,
+    @SerializedName("mode") val mode: String,
+    @SerializedName("estimatedDistanceKm") val estimatedDistanceKm: Double,
+    @SerializedName("pharmacy") val pharmacy: CreateOrderPharmacyDto
+)
+
+data class ConfirmPaymentRequestDto(
+    @SerializedName("upiTxnRef") val upiTxnRef: String? = null,
+    @SerializedName("paymentMethod") val paymentMethod: String = "UPI_GPAY",
+    @SerializedName("paidAmount") val paidAmount: Double = 1.0,
+    @SerializedName("gatewayStatus") val gatewayStatus: String = "SUCCESS"
+)
+
+data class TrackingPharmacyDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("address") val address: String,
+    @SerializedName("lat") val lat: Double,
+    @SerializedName("lng") val lng: Double
+)
+
+data class TrackingDeliveryDto(
+    @SerializedName("area") val area: String,
+    @SerializedName("address") val address: String,
+    @SerializedName("lat") val lat: Double,
+    @SerializedName("lng") val lng: Double
+)
+
+data class TrackingShipmentDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("channelOrderId") val channelOrderId: String,
+    @SerializedName("shiprocketOrderId") val shiprocketOrderId: Long,
+    @SerializedName("shiprocketShipmentId") val shiprocketShipmentId: Long,
+    @SerializedName("awbCode") val awbCode: String?,
+    @SerializedName("courierCompanyId") val courierCompanyId: Int?,
+    @SerializedName("courierName") val courierName: String?,
+    @SerializedName("modeOfTransport") val modeOfTransport: Int?,
+    @SerializedName("statusName") val statusName: String,
+    @SerializedName("statusId") val statusId: Int,
+    @SerializedName("stage") val stage: String,
+    @SerializedName("isPollingActive") val isPollingActive: Boolean,
+    @SerializedName("serviceabilityDistanceKm") val serviceabilityDistanceKm: Double,
+    @SerializedName("quotedRate") val quotedRate: Double,
+    @SerializedName("pickupOtp") val pickupOtp: String?,
+    @SerializedName("dropOtp") val dropOtp: String?,
+    @SerializedName("pollCount") val pollCount: Int
+)
+
+data class TrackingRiderDto(
+    @SerializedName("name") val name: String?,
+    @SerializedName("phone") val phone: String?,
+    @SerializedName("vehicleNumber") val vehicleNumber: String?,
+    @SerializedName("courierName") val courierName: String?,
+    @SerializedName("courierId") val courierId: Int?,
+    @SerializedName("lat") val lat: Double,
+    @SerializedName("lng") val lng: Double,
+    @SerializedName("distanceRemainingKm") val distanceRemainingKm: Double,
+    @SerializedName("etaMinutes") val etaMinutes: Int,
+    @SerializedName("snapshotSource") val snapshotSource: String?,
+    @SerializedName("capturedAt") val capturedAt: String?
+)
+
+data class OrderTrackingResponseDto(
+    @SerializedName("mode") val mode: String,
+    @SerializedName("orderId") val orderId: String,
+    @SerializedName("orderCode") val orderCode: String,
+    @SerializedName("orderStatus") val orderStatus: String,
+    @SerializedName("paymentStatus") val paymentStatus: String,
+    @SerializedName("itemsSubtotal") val itemsSubtotal: Double,
+    @SerializedName("displayDeliveryFee") val displayDeliveryFee: Double,
+    @SerializedName("deliveryFeeCharged") val deliveryFeeCharged: Double,
+    @SerializedName("totalAmount") val totalAmount: Double,
+    @SerializedName("deliveryOtp") val deliveryOtp: String,
+    @SerializedName("pharmacy") val pharmacy: TrackingPharmacyDto,
+    @SerializedName("delivery") val delivery: TrackingDeliveryDto,
+    @SerializedName("shipment") val shipment: TrackingShipmentDto?,
+    @SerializedName("rider") val rider: TrackingRiderDto?
+)

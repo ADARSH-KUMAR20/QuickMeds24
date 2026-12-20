@@ -54,7 +54,19 @@ data class TrackingTelemetry(
     @SerializedName("updateFrequencySeconds") val updateFrequencySeconds: Int,
     @SerializedName("isContinuousActive") val isContinuousActive: Boolean,
     @SerializedName("speedKmh") val speedKmh: Int = 32,
-    @SerializedName("totalSecondsRemaining") val totalSecondsRemaining: Int = 720
+    @SerializedName("totalSecondsRemaining") val totalSecondsRemaining: Int = 720,
+    // Shiprocket Hyperlocal v2 fields (populated for live/mock backend orders)
+    @SerializedName("orderCode") val orderCode: String? = null,
+    @SerializedName("trackingMode") val trackingMode: String? = null,
+    @SerializedName("shiprocketOrderId") val shiprocketOrderId: Long? = null,
+    @SerializedName("shiprocketShipmentId") val shiprocketShipmentId: Long? = null,
+    @SerializedName("awbCode") val awbCode: String? = null,
+    @SerializedName("courierName") val courierName: String? = null,
+    @SerializedName("shiprocketStatusName") val shiprocketStatusName: String? = null,
+    @SerializedName("shiprocketStage") val shiprocketStage: String? = null,
+    @SerializedName("pickupOtp") val pickupOtp: String? = null,
+    @SerializedName("pollCount") val pollCount: Int? = null,
+    @SerializedName("deliveryArea") val deliveryArea: String? = null
 )
 
 data class InAppPushNotification(

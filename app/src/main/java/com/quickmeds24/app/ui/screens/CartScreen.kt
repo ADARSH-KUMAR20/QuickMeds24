@@ -1,5 +1,7 @@
 package com.quickmeds24.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,22 +12,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.quickmeds24.app.data.api.CreateOrderResponseDto
 import com.quickmeds24.app.data.model.CartItem
 import com.quickmeds24.app.data.model.PaymentMethod
 import com.quickmeds24.app.data.model.Pharmacy
 import com.quickmeds24.app.theme.*
 import com.quickmeds24.app.utils.UpiPaymentHelper
+import java.util.Locale
 
 @Composable
 fun CartScreen(
@@ -33,17 +38,66 @@ fun CartScreen(
     targetedPharmacy: Pharmacy?,
     selectedPaymentMethod: PaymentMethod,
     orderId: String = "QM-8847",
+    isProcessingOrder: Boolean = false,
+    orderError: String? = null,
     onPaymentMethodSelected: (PaymentMethod) -> Unit,
     onUpdateQuantity: (String, Int) -> Unit,
-    onProceedToPay: () -> Unit,
+    onCreateBackendOrder: (onCreated: (CreateOrderResponseDto) -> Unit, onError: (String) -> Unit) -> Unit,
+    onConfirmBackendPayment: (
+        order: CreateOrderResponseDto,
+        upiTxnRef: String?,
+        gatewayStatus: String
+    ) -> Unit,
+    onClearError: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val itemsTotal = cartItems.fold(0.0) { acc, item -> acc + (item.medicine.price * item.quantity) }
-    val deliveryFee = 0.0
-    val riderPay = 30.0 // Rider pay ₹30 as requested
-    val totalPayable = itemsTotal + deliveryFee + riderPay
+    val testPayAmount = UpiPaymentHelper.TEST_CHECKOUT_AMOUNT_INR
+
+    var awaitingOrder by remember { mutableStateOf<CreateOrderResponseDto?>(null) }
+    var showPaymentConfirmDialog by remember { mutableStateOf(false) }
+    var lastUpiTxnRef by remember { mutableStateOf<String?>(null) }
+    var lastUpiStatus by remember { mutableStateOf("PENDING") }
+    var noUpiAppMessage by remember { mutableStateOf<String?>(null) }
+
+    val upiLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val order = awaitingOrder ?: return@rememberLauncherForActivityResult
+        val (status, txnRef) = UpiPaymentHelper.parseUpiResponse(result.data)
+        lastUpiStatus = status
+        lastUpiTxnRef = txnRef
+
+        if (status == "SUCCESS") {
+            showPaymentConfirmDialog = false
+            onConfirmBackendPayment(order, txnRef, "SUCCESS")
+        } else {
+            // Personal VPAs (e.g., @oksbi) often don't return Status=SUCCESS via Intent.
+            // Prompt the user cleanly after returning to confirm payment before dispatching rider.
+            showPaymentConfirmDialog = true
+        }
+    }
+
+    fun launchUpiForOrder(order: CreateOrderResponseDto) {
+        awaitingOrder = order
+        noUpiAppMessage = null
+        val intent = UpiPaymentHelper.buildUpiIntent(
+            context = context,
+            paymentMethod = selectedPaymentMethod,
+            orderId = order.orderCode,
+            amount = order.testPaymentAmount,
+            payeeVpa = order.payeeVpa,
+            payeeName = order.payeeName
+        )
+        if (intent != null) {
+            upiLauncher.launch(intent)
+        } else {
+            noUpiAppMessage = "No UPI app installed on this device. You can confirm the ₹${String.format(Locale.US, "%.2f", order.testPaymentAmount)} test payment below to start the rider."
+            showPaymentConfirmDialog = true
+        }
+    }
 
     Column(
         modifier = modifier
@@ -52,7 +106,6 @@ fun CartScreen(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            // Header matching Image 8
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -126,7 +179,7 @@ fun CartScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "₹${"%.2f".format(item.medicine.price * item.quantity)}",
+                                        text = "₹${String.format(Locale.US, "%.2f", item.medicine.price * item.quantity)}",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Slate900,
@@ -135,7 +188,6 @@ fun CartScreen(
                                 }
                             }
 
-                            // Stepper [- 1 +]
                             Row(
                                 modifier = Modifier
                                     .background(Slate50, RoundedCornerShape(12.dp))
@@ -165,7 +217,7 @@ fun CartScreen(
                     }
                 }
 
-                // Targeted Pharmacy with full address
+                // Targeted Pharmacy
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -197,7 +249,7 @@ fun CartScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = targetedPharmacy?.name ?: "Sharma Medical Store",
+                                        text = targetedPharmacy?.name ?: "Alpha 1 Pharma",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Slate900,
@@ -222,9 +274,9 @@ fun CartScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                val distFormatted = String.format(java.util.Locale.US, "%.1f", targetedPharmacy?.distanceKm ?: 0.7)
+                                val distFormatted = String.format(Locale.US, "%.1f", targetedPharmacy?.distanceKm ?: 0.7)
                                 Text(
-                                    text = "$distFormatted km • Delivery in ~15 min",
+                                    text = "$distFormatted km • Shiprocket Hyperlocal (~3 km route)",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Slate600
@@ -234,7 +286,7 @@ fun CartScreen(
                     }
                 }
 
-                // GPay, PhonePe, Paytm, COD Payment Selectors with Deep Linking
+                // Online-only UPI Payment Selectors (No COD)
                 item {
                     Column(
                         modifier = Modifier
@@ -250,20 +302,20 @@ fun CartScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Select Payment Mode",
+                                text = "Select UPI App",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Slate800
                             )
                             Text(
-                                text = "100% Secure UPI",
+                                text = "Pay ₹1 Test Mode",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AccentGreen
                             )
                         }
 
-                        PaymentMethod.values().forEach { method ->
+                        PaymentMethod.values().filter { it != PaymentMethod.COD }.forEach { method ->
                             val isSelected = method == selectedPaymentMethod
                             Row(
                                 modifier = Modifier
@@ -294,7 +346,7 @@ fun CartScreen(
                                             color = if (isSelected) PrimaryBlue else Slate800
                                         )
                                         Text(
-                                            text = method.subtitle,
+                                            text = "UPI ID: ${UpiPaymentHelper.DEFAULT_PAYEE_VPA}",
                                             fontSize = 10.sp,
                                             color = Slate500
                                         )
@@ -310,7 +362,7 @@ fun CartScreen(
                     }
                 }
 
-                // Bill Details
+                // Bill Details (Shiprocket rider fee struck through -> FREE)
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -327,27 +379,83 @@ fun CartScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(text = "Items Total", fontSize = 12.sp, color = Slate600)
-                                Text(text = "₹${"%.2f".format(itemsTotal)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                Text(text = "Medicines Total", fontSize = 12.sp, color = Slate600)
+                                Text(text = "₹${String.format(Locale.US, "%.2f", itemsTotal)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(text = "Delivery Partner Fee (Rider Pay)", fontSize = 12.sp, color = Slate600)
+                                    Text(text = "Shiprocket Rider Fee", fontSize = 12.sp, color = Slate600)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Icon(Icons.Default.TwoWheeler, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(14.dp))
                                 }
-                                Text(text = "₹30.00", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "₹30.00",
+                                        fontSize = 11.sp,
+                                        color = Slate400,
+                                        textDecoration = TextDecoration.LineThrough
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "FREE",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AccentGreen
+                                    )
+                                }
                             }
                             HorizontalDivider(color = Slate200, thickness = 1.dp)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(text = "Total Payable", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                Text(text = "₹${"%.2f".format(totalPayable)}", fontSize = 16.sp, fontWeight = FontWeight.Black, color = PrimaryBlue)
+                                Text(text = "Order Value", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate800)
+                                Text(text = "₹${String.format(Locale.US, "%.2f", itemsTotal)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate800)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = "Test UPI Charge Now", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                                Text(text = "₹${String.format(Locale.US, "%.2f", testPayAmount)}", fontSize = 16.sp, fontWeight = FontWeight.Black, color = PrimaryBlue)
+                            }
+                            Text(
+                                text = "Redirects to ${UpiPaymentHelper.DEFAULT_PAYEE_VPA} for ₹1.00. Rider starts immediately after payment confirmation.",
+                                fontSize = 10.sp,
+                                color = Slate500
+                            )
+                        }
+                    }
+                }
+
+                if (!orderError.isNullOrBlank()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEE2E2)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = orderError,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF991B1B),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = onClearError, modifier = Modifier.size(24.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color(0xFF991B1B), modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }
@@ -355,7 +463,7 @@ fun CartScreen(
             }
         }
 
-        // Proceed to Pay Button with GPay / UPI Deep Link Trigger
+        // Bottom Pay Button
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -365,30 +473,115 @@ fun CartScreen(
         ) {
             Button(
                 onClick = {
-                    UpiPaymentHelper.launchUpiPayment(
-                        context = context,
-                        paymentMethod = selectedPaymentMethod,
-                        orderId = orderId,
-                        amount = totalPayable,
-                        onSuccessOrFallback = {
-                            onProceedToPay()
-                        }
-                    )
+                    val existing = awaitingOrder
+                    if (existing != null && showPaymentConfirmDialog) {
+                        launchUpiForOrder(existing)
+                    } else {
+                        onCreateBackendOrder(
+                            { createdOrder -> launchUpiForOrder(createdOrder) },
+                            { /* error shown via orderError banner */ }
+                        )
+                    }
                 },
+                enabled = !isProcessingOrder && cartItems.isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
             ) {
-                Text(
-                    text = if (selectedPaymentMethod == PaymentMethod.COD) "Place COD Order • ₹${"%.2f".format(totalPayable)}"
-                    else "Pay via ${selectedPaymentMethod.displayName.split(" ").first()} • ₹${"%.2f".format(totalPayable)}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
+                if (isProcessingOrder) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Connecting to Server…",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                } else {
+                    Text(
+                        text = "Pay ₹${String.format(Locale.US, "%.2f", testPayAmount)} via ${selectedPaymentMethod.displayName.split(" ").first()} • Start Rider",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
             }
         }
+    }
+
+    // Confirmation dialog shown when returning from GPay/UPI without explicit SUCCESS extra
+    if (showPaymentConfirmDialog && awaitingOrder != null) {
+        val order = awaitingOrder!!
+        AlertDialog(
+            onDismissRequest = { showPaymentConfirmDialog = false },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    text = "Confirm ₹${String.format(Locale.US, "%.2f", order.testPaymentAmount)} Payment",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate900
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Order #${order.orderCode} is saved in the database.",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Slate800
+                    )
+                    Text(
+                        text = "UPI ID: ${order.payeeVpa}",
+                        fontSize = 12.sp,
+                        color = PrimaryBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = noUpiAppMessage ?: "UPI return status: $lastUpiStatus. Once your ₹${String.format(Locale.US, "%.2f", order.testPaymentAmount)} payment is complete, tap below to dispatch Shiprocket rider (Lalit • Quick 2W).",
+                        fontSize = 12.sp,
+                        color = Slate600
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPaymentConfirmDialog = false
+                        onConfirmBackendPayment(
+                            order,
+                            lastUpiTxnRef,
+                            if (lastUpiStatus == "SUCCESS") "SUCCESS" else "USER_CONFIRMED"
+                        )
+                    },
+                    enabled = !isProcessingOrder,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "I've Paid ₹1 — Start Rider",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showPaymentConfirmDialog = false
+                        launchUpiForOrder(order)
+                    }
+                ) {
+                    Text(text = "Retry GPay", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }

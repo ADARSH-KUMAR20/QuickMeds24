@@ -3,8 +3,14 @@ package com.quickmeds24.app.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.quickmeds24.app.data.api.ApiClient
+import com.quickmeds24.app.data.api.ConfirmPaymentRequestDto
+import com.quickmeds24.app.data.api.CreateOrderItemDto
+import com.quickmeds24.app.data.api.CreateOrderRequestDto
+import com.quickmeds24.app.data.api.CreateOrderResponseDto
 import com.quickmeds24.app.data.api.PlacePrediction
 import com.quickmeds24.app.data.api.PlacesRepository
+import com.quickmeds24.app.utils.UpiPaymentHelper
 import com.quickmeds24.app.utils.DeviceLocationHelper
 import kotlinx.coroutines.Job
 import com.quickmeds24.app.data.local.UserPreferencesManager
@@ -119,6 +125,15 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     // Active Order Tracking & State
     private val _activeOrderId = MutableStateFlow(userPrefs.activeOrderId.ifEmpty { "QM-8847" })
     val activeOrderId: StateFlow<String> = _activeOrderId.asStateFlow()
+
+    private val _isProcessingOrder = MutableStateFlow(false)
+    val isProcessingOrder: StateFlow<Boolean> = _isProcessingOrder.asStateFlow()
+
+    private val _orderError = MutableStateFlow<String?>(null)
+    val orderError: StateFlow<String?> = _orderError.asStateFlow()
+
+    private val _pendingBackendOrder = MutableStateFlow<CreateOrderResponseDto?>(null)
+    val pendingBackendOrder: StateFlow<CreateOrderResponseDto?> = _pendingBackendOrder.asStateFlow()
 
     private val _hasActiveOrder = MutableStateFlow(userPrefs.hasActiveOrder)
     val hasActiveOrder: StateFlow<Boolean> = _hasActiveOrder.asStateFlow()
@@ -504,6 +519,150 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissBlinkitModal() {
         _showBlinkitConfirmation.value = false
+    }
+
+    fun clearOrderError() {
+        _orderError.value = null
+    }
+
+    fun createBackendOrder(
+        onCreated: (CreateOrderResponseDto) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val currentCart = _cartItems.value
+        if (currentCart.isEmpty()) {
+            val msg = "Your cart is empty."
+            _orderError.value = msg
+            onError(msg)
+            return
+        }
+
+        val targetPharm = _targetedPharmacy.value
+        val loc = _selectedLocation.value
+        val apiMethod = when (_selectedPaymentMethod.value) {
+            PaymentMethod.UPI_GPAY -> "UPI_GPAY"
+            PaymentMethod.PHONEPE -> "UPI_PHONEPE"
+            PaymentMethod.PAYTM -> "UPI_PAYTM"
+            else -> "UPI_GPAY"
+        }
+
+        _isProcessingOrder.value = true
+        _orderError.value = null
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val response = ApiClient.nearbyPharmaciesApi.createOrder(
+                    CreateOrderRequestDto(
+                        pharmacyId = targetPharm?.id,
+                        pharmacyName = targetPharm?.name,
+                        customerName = "QuickMeds Customer",
+                        customerPhone = userPhone.value.ifBlank { "+919999999999" },
+                        deliveryArea = loc.area,
+                        deliveryAddressText = loc.fullAddress,
+                        deliveryLat = loc.coordinates.latitude,
+                        deliveryLng = loc.coordinates.longitude,
+                        paymentMethod = apiMethod,
+                        paymentTiming = "PREPAID",
+                        items = currentCart.map { item ->
+                            CreateOrderItemDto(
+                                medicineId = item.medicine.id,
+                                medicineName = item.medicine.name,
+                                composition = item.medicine.composition.ifBlank { null },
+                                quantity = item.quantity,
+                                mrp = item.medicine.mrp,
+                                sellingPrice = item.medicine.price
+                            )
+                        }
+                    )
+                )
+                _pendingBackendOrder.value = response
+                _isProcessingOrder.value = false
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onCreated(response)
+                }
+            } catch (e: Exception) {
+                val msg = e.message ?: "Unable to reach server to create order."
+                _isProcessingOrder.value = false
+                _orderError.value = msg
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onError(msg)
+                }
+            }
+        }
+    }
+
+    fun confirmBackendPaymentAndStartRider(
+        order: CreateOrderResponseDto,
+        upiTxnRef: String?,
+        gatewayStatus: String,
+        onDispatched: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val currentCart = _cartItems.value
+        val targetPharm = _targetedPharmacy.value
+        val apiMethod = when (_selectedPaymentMethod.value) {
+            PaymentMethod.UPI_GPAY -> "UPI_GPAY"
+            PaymentMethod.PHONEPE -> "UPI_PHONEPE"
+            PaymentMethod.PAYTM -> "UPI_PAYTM"
+            else -> "UPI_GPAY"
+        }
+
+        _isProcessingOrder.value = true
+        _orderError.value = null
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val tracking = ApiClient.nearbyPharmaciesApi.confirmPayment(
+                    orderId = order.orderId,
+                    request = ConfirmPaymentRequestDto(
+                        upiTxnRef = upiTxnRef ?: "GPAY-${order.orderCode}-${System.currentTimeMillis()}",
+                        paymentMethod = apiMethod,
+                        paidAmount = order.testPaymentAmount,
+                        gatewayStatus = gatewayStatus
+                    )
+                )
+
+                // Archive snapshot details
+                pendingPharmacyName = tracking.pharmacy.name
+                pendingPharmacySector = tracking.delivery.area
+                pendingPharmacyAddress = tracking.pharmacy.address
+                pendingOrderItemCount = if (currentCart.isNotEmpty()) currentCart.sumOf { it.quantity } else 1
+                pendingOrderTotal = tracking.totalAmount
+                pendingOrderSummary = if (currentCart.isNotEmpty()) {
+                    currentCart.joinToString(", ") { "${it.medicine.name} (${it.quantity}x)" }
+                } else "Order ${tracking.orderCode}"
+
+                _activeOrderId.value = tracking.orderId
+                _hasActiveOrder.value = true
+                _pendingBackendOrder.value = null
+
+                userPrefs.activeOrderId = tracking.orderId
+                userPrefs.hasActiveOrder = true
+                userPrefs.orderPharmacyName = pendingPharmacyName
+                userPrefs.orderPharmacySector = pendingPharmacySector
+                userPrefs.deliveryOtp = tracking.shipment?.dropOtp ?: tracking.deliveryOtp
+
+                val candidates = _pharmacies.value.filter { p ->
+                    p.id == tracking.pharmacy.id || p.name.equals(tracking.pharmacy.name, ignoreCase = true)
+                }.ifEmpty { _pharmacies.value.take(3) }
+                _candidatePharmacies.value = candidates
+
+                _cartItems.value = emptyList()
+                _isProcessingOrder.value = false
+
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    navigateTo("tracking")
+                    onDispatched(tracking.orderId)
+                }
+            } catch (e: Exception) {
+                val msg = e.message ?: "Payment confirmation failed. Please retry."
+                _isProcessingOrder.value = false
+                _orderError.value = msg
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onError(msg)
+                }
+            }
+        }
     }
 
     fun confirmOrderAndTrack(): String {

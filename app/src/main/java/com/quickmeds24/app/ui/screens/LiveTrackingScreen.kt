@@ -41,7 +41,21 @@ fun LiveTrackingScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val t = telemetry ?: return
+    val t = telemetry
+    if (t == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(color = PrimaryBlue)
+                Text(text = "Connecting to Shiprocket Live Tracking…", fontSize = 13.sp, color = Slate600)
+            }
+        }
+        return
+    }
 
     // Realistic countdown timer counting down second by second
     var secondsRemaining by remember(t.etaMinutes) { mutableStateOf(t.etaMinutes * 60) }
@@ -73,7 +87,7 @@ fun LiveTrackingScreen(
                 Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Slate800)
             }
             Text(
-                text = "Order #${t.orderId}",
+                text = "Order #${t.orderCode ?: t.orderId}",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = Slate900
@@ -118,7 +132,7 @@ fun LiveTrackingScreen(
                             color = AccentGreen
                         )
                         Text(
-                            text = "Rider Rohit delivered your order at Flat 402, Alpha 1. Marked as delivered order.",
+                            text = "${t.rider.name} delivered your order at ${t.deliveryArea ?: destinationArea}. Marked as delivered order.",
                             fontSize = 11.sp,
                             color = Slate600,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -210,9 +224,9 @@ fun LiveTrackingScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (t.isMedicinePickedUp)
-                            "Rider Rohit picked medicine from Alpha 2 store. Delivering to you in $destinationArea"
+                            "${t.rider.name} picked medicine from ${t.targetedPharmacy.name}. Delivering to ${t.deliveryArea ?: destinationArea}"
                         else
-                            "Rider Rohit en route in Alpha 2 to collect your medicine packet",
+                            "${t.statusText}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Slate700
@@ -299,6 +313,78 @@ fun LiveTrackingScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(text = "Delivered", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate400)
+                }
+            }
+
+            // Shiprocket Hyperlocal v2 Live Telemetry Card (shown for backend orders)
+            if (t.shiprocketShipmentId != null) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF0F9FF)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, PrimaryBlue.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Shiprocket Hyperlocal v2",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .background(PrimaryBlue, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "${(t.trackingMode ?: "mock").uppercase()} • Poll #${t.pollCount ?: 1}",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = "Status: ${t.shiprocketStatusName ?: "NEW"}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
+                            Text(text = t.shiprocketStage ?: "PRE_ASSIGNMENT", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = "Courier: ${t.courierName ?: "Quick 2W"}", fontSize = 10.sp, color = Slate600)
+                            Text(text = "AWB: ${t.awbCode ?: "—"}", fontSize = 10.sp, color = Slate600)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = "SR Order: ${t.shiprocketOrderId ?: "—"}", fontSize = 10.sp, color = Slate500)
+                            Text(text = "Shipment: ${t.shiprocketShipmentId}", fontSize = 10.sp, color = Slate500)
+                        }
+                        if (!t.pickupOtp.isNullOrBlank()) {
+                            Text(
+                                text = "Pickup OTP: ${t.pickupOtp}  •  Drop OTP: ${t.deliveryOtp}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Slate800
+                            )
+                        }
+                    }
                 }
             }
 
