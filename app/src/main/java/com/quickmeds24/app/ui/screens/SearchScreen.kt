@@ -11,6 +11,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -57,7 +66,25 @@ fun SearchScreen(
     val totalCartAmount = cartItems.fold(0.0) { acc, i -> acc + (i.medicine.price * i.quantity) }
 
     var recentlyAddedName by remember { mutableStateOf<String?>(null) }
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
+
+    val searchBorderColor by animateColorAsState(
+        targetValue = if (isSearchFocused) BrandBlue else Slate200,
+        label = "search_border_color"
+    )
+    val searchBgColor by animateColorAsState(
+        targetValue = if (isSearchFocused) Color.White else Slate50,
+        label = "search_bg_color"
+    )
+
+    // Scroll smoothly back to top whenever a new query resets the list
+    LaunchedEffect(query.trim()) {
+        if (listState.firstVisibleItemIndex > 0) {
+            listState.scrollToItem(0)
+        }
+    }
 
     // Pagination listener: triggers load more only when user scrolls down to the last item
     val shouldLoadMore = remember {
@@ -87,51 +114,113 @@ fun SearchScreen(
             .background(Color.White)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Search Bar with Back & Cart Icon matching Image 6
+            // Compact, smooth 42.dp Search Bar Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Slate800)
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Slate800,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
 
-                TextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    placeholder = { Text("Search 500+ medicines, pharmacies...", fontSize = 13.sp, color = Slate400) },
-                    leadingIcon = {
-                        if (isSearching) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = BrandBlue
-                            )
-                        } else {
-                            Icon(Icons.Default.Search, contentDescription = null, tint = Slate400)
-                        }
-                    },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { onQueryChange("") }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = Slate400)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Slate50,
-                        unfocusedContainerColor = Slate50,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
-                    ),
-                    shape = RoundedCornerShape(18.dp),
+                Spacer(modifier = Modifier.width(4.dp))
+
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .border(1.dp, Slate200, RoundedCornerShape(18.dp))
-                )
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(searchBgColor)
+                        .border(
+                            width = if (isSearchFocused) 1.5.dp else 1.dp,
+                            color = searchBorderColor,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isSearching) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = BrandBlue
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = if (isSearchFocused) BrandBlue else Slate400,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search medicines, salts or brands...",
+                                fontSize = 13.sp,
+                                color = Slate400,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = Slate900,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            cursorBrush = SolidColor(BrandBlue),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { focusManager.clearFocus() }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isSearchFocused = it.isFocused }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = query.isNotEmpty(),
+                        enter = fadeIn() + scaleIn(),
+                        exit = fadeOut() + scaleOut()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Slate200.copy(alpha = 0.7f))
+                                .clickable { onQueryChange("") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Clear",
+                                tint = Slate600,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.width(6.dp))
 
@@ -176,6 +265,21 @@ fun SearchScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // Subtle 2.dp loading bar so results never flash empty while debouncing/fetching
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            ) {
+                if (isSearching) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxSize(),
+                        color = BrandBlue,
+                        trackColor = PrimaryBlueLight
+                    )
                 }
             }
 
@@ -347,7 +451,10 @@ fun SearchScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                itemsIndexed(searchResults) { index, result ->
+                itemsIndexed(
+                    items = searchResults,
+                    key = { _, result -> "${result.pharmacy.id}|${result.medicine.id}" }
+                ) { index, result ->
                     val med = result.medicine
                     val pharm = result.pharmacy
                     val inCartItem = cartItems.find { it.medicine.id == med.id }

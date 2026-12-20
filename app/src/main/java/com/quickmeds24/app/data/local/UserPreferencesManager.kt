@@ -24,6 +24,11 @@ class UserPreferencesManager(context: Context) {
         private const val KEY_LOCATION_ID = "location_id"
         private const val KEY_LOCATION_AREA = "location_area"
         private const val KEY_LOCATION_ADDRESS = "location_address"
+        private const val KEY_LOCATION_CITY = "location_city"
+        private const val KEY_LOCATION_STATE = "location_state"
+        private const val KEY_LOCATION_PINCODE = "location_pincode"
+        private const val KEY_LOCATION_LAT = "location_lat"
+        private const val KEY_LOCATION_LNG = "location_lng"
         private const val KEY_ACTIVE_ORDER_ID = "active_order_id"
         private const val KEY_HAS_ACTIVE_ORDER = "has_active_order"
         private const val KEY_ORDER_PHARMACY_NAME = "order_pharmacy_name"
@@ -57,6 +62,26 @@ class UserPreferencesManager(context: Context) {
         get() = prefs.getString(KEY_LOCATION_ADDRESS, "Flat 402, Tower B, Golf Vista, Alpha 1, Greater Noida - 201310")
             ?: "Flat 402, Tower B, Golf Vista, Alpha 1, Greater Noida - 201310"
         set(value) = prefs.edit().putString(KEY_LOCATION_ADDRESS, value).apply()
+
+    var locationCity: String
+        get() = prefs.getString(KEY_LOCATION_CITY, "Greater Noida") ?: "Greater Noida"
+        set(value) = prefs.edit().putString(KEY_LOCATION_CITY, value).apply()
+
+    var locationState: String
+        get() = prefs.getString(KEY_LOCATION_STATE, "Uttar Pradesh") ?: "Uttar Pradesh"
+        set(value) = prefs.edit().putString(KEY_LOCATION_STATE, value).apply()
+
+    var locationPincode: String
+        get() = prefs.getString(KEY_LOCATION_PINCODE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LOCATION_PINCODE, value).apply()
+
+    var locationLat: Double
+        get() = prefs.getString(KEY_LOCATION_LAT, "28.4735")?.toDoubleOrNull() ?: 28.4735
+        set(value) = prefs.edit().putString(KEY_LOCATION_LAT, value.toString()).apply()
+
+    var locationLng: Double
+        get() = prefs.getString(KEY_LOCATION_LNG, "77.5098")?.toDoubleOrNull() ?: 77.5098
+        set(value) = prefs.edit().putString(KEY_LOCATION_LNG, value.toString()).apply()
 
     var activeOrderId: String
         get() = prefs.getString(KEY_ACTIVE_ORDER_ID, "") ?: ""

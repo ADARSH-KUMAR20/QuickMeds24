@@ -3,7 +3,10 @@ package com.quickmeds24.app.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.quickmeds24.app.data.api.PlacePrediction
 import com.quickmeds24.app.data.api.PlacesRepository
+import com.quickmeds24.app.utils.DeviceLocationHelper
+import kotlinx.coroutines.Job
 import com.quickmeds24.app.data.local.UserPreferencesManager
 import com.quickmeds24.app.data.model.*
 import com.quickmeds24.app.data.repository.MedicineSearchResult
@@ -30,12 +33,12 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
         DeliveryLocation(
             id = userPrefs.locationId,
             area = userPrefs.locationArea,
-            landmark = "Commercial Belt & Metro Station",
-            city = "Greater Noida",
-            state = "Uttar Pradesh",
-            pincode = "201310",
+            landmark = null,
+            city = userPrefs.locationCity,
+            state = userPrefs.locationState,
+            pincode = userPrefs.locationPincode,
             fullAddress = userPrefs.locationAddress,
-            coordinates = Coordinates(28.4735, 77.5098)
+            coordinates = Coordinates(userPrefs.locationLat, userPrefs.locationLng)
         )
     )
     val selectedLocation: StateFlow<DeliveryLocation> = _selectedLocation.asStateFlow()
@@ -43,8 +46,30 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     private val _availableLocations = MutableStateFlow<List<DeliveryLocation>>(emptyList())
     val availableLocations: StateFlow<List<DeliveryLocation>> = _availableLocations.asStateFlow()
 
-    private val _placesPredictions = MutableStateFlow<List<DeliveryLocation>>(emptyList())
-    val placesPredictions: StateFlow<List<DeliveryLocation>> = _placesPredictions.asStateFlow()
+    private val _currentGpsLocation = MutableStateFlow<DeliveryLocation?>(null)
+    val currentGpsLocation: StateFlow<DeliveryLocation?> = _currentGpsLocation.asStateFlow()
+
+    private val _isFetchingCurrentLocation = MutableStateFlow(false)
+    val isFetchingCurrentLocation: StateFlow<Boolean> = _isFetchingCurrentLocation.asStateFlow()
+
+    private val _locationError = MutableStateFlow<String?>(null)
+    val locationError: StateFlow<String?> = _locationError.asStateFlow()
+
+    private val _placesPredictions = MutableStateFlow<List<PlacePrediction>>(emptyList())
+    val placesPredictions: StateFlow<List<PlacePrediction>> = _placesPredictions.asStateFlow()
+
+    private val _isSearchingPlaces = MutableStateFlow(false)
+    val isSearchingPlaces: StateFlow<Boolean> = _isSearchingPlaces.asStateFlow()
+
+    private val _isResolvingPlace = MutableStateFlow(false)
+    val isResolvingPlace: StateFlow<Boolean> = _isResolvingPlace.asStateFlow()
+
+    private val _placeSearchError = MutableStateFlow<String?>(null)
+    val placeSearchError: StateFlow<String?> = _placeSearchError.asStateFlow()
+
+    private var placeSearchJob: Job? = null
+    private var activeSearchJob: Job? = null
+    private var activeSearchVersion: Long = 0L
 
     // Pharmacies & Catalog (50+ Pharmacies, 500+ medicines each)
     private val _pharmacies = MutableStateFlow<List<Pharmacy>>(emptyList())
@@ -166,12 +191,24 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     private fun setupDebouncedSearch() {
         viewModelScope.launch {
             _searchQuery
-                .debounce(250L)
+                .map { it.trim() }
+                .debounce(350L)
                 .distinctUntilChanged()
+                .drop(1) // Initial "" is already fetched by loadInitialData()
                 .flowOn(Dispatchers.Default)
                 .collectLatest { query ->
-                    executeSearch(query, page = 1)
+                    cancelAndLaunchSearch(query, page = 1)
                 }
+        }
+    }
+
+    private fun cancelAndLaunchSearch(query: String, page: Int) {
+        if (page == 1) {
+            activeSearchJob?.cancel()
+        }
+        val version = if (page == 1) ++activeSearchVersion else activeSearchVersion
+        activeSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            executeSearch(query, page = page, requestVersion = version)
         }
     }
 
@@ -182,60 +219,123 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     fun selectPharmacy(pharmacy: Pharmacy) {
         _selectedPharmacyFilter.value = pharmacy
         _searchQuery.value = ""
-        viewModelScope.launch(Dispatchers.IO) {
-            executeSearch("", page = 1)
-        }
+        cancelAndLaunchSearch("", page = 1)
         navigateTo("search")
     }
 
     fun clearPharmacyFilter() {
         _selectedPharmacyFilter.value = null
         _searchQuery.value = ""
-        viewModelScope.launch(Dispatchers.IO) {
-            executeSearch("", page = 1)
-        }
+        cancelAndLaunchSearch("", page = 1)
     }
 
     /**
-     * Executes paginated search with exactly 5 items per page with dynamic distance calculations.
+     * Executes paginated search (5 items/page) on Dispatchers.IO with stale-response protection.
      */
-    private suspend fun executeSearch(query: String, page: Int) {
+    private suspend fun executeSearch(
+        query: String,
+        page: Int,
+        requestVersion: Long = ++activeSearchVersion
+    ) {
         _isSearching.value = true
         _currentPage.value = page
 
-        val paged = pharmacyRepository.searchMedicinesPaged(
-            query = query,
-            page = page,
-            pageSize = 5,
-            userLocation = _selectedLocation.value,
-            pharmacyId = _selectedPharmacyFilter.value?.id
-        )
+        try {
+            val paged = pharmacyRepository.searchMedicinesPaged(
+                query = query,
+                page = page,
+                pageSize = 5,
+                userLocation = _selectedLocation.value,
+                pharmacyId = _selectedPharmacyFilter.value?.id
+            )
 
-        if (page == 1) {
-            _searchResults.value = paged.items
-        } else {
-            _searchResults.value = _searchResults.value + paged.items
+            // Ignore stale responses if a newer search started while this request was in flight
+            if (requestVersion != activeSearchVersion) return
+
+            if (page == 1) {
+                _searchResults.value = paged.items
+            } else {
+                val existingKeys = _searchResults.value
+                    .map { "${it.pharmacy.id}|${it.medicine.id}" }
+                    .toHashSet()
+                val uniqueNew = paged.items.filter {
+                    "${it.pharmacy.id}|${it.medicine.id}" !in existingKeys
+                }
+                _searchResults.value = _searchResults.value + uniqueNew
+            }
+
+            _hasMorePages.value = paged.hasMore
+        } finally {
+            if (requestVersion == activeSearchVersion) {
+                _isSearching.value = false
+            }
         }
-
-        _hasMorePages.value = paged.hasMore
-        _isSearching.value = false
     }
 
     /**
      * Loads next 5 items when user reaches bottom of the search screen list.
      */
     fun loadNextPage() {
-        if (!_hasMorePages.value || _isSearching.value) return
-        viewModelScope.launch(Dispatchers.IO) {
+        if (!_isSearching.value && _hasMorePages.value) {
             val nextPage = _currentPage.value + 1
-            executeSearch(_searchQuery.value, page = nextPage)
+            cancelAndLaunchSearch(_searchQuery.value.trim(), page = nextPage)
+        }
+    }
+
+    fun fetchCurrentLocation() {
+        viewModelScope.launch {
+            _isFetchingCurrentLocation.value = true
+            _locationError.value = null
+            val coordsResult = DeviceLocationHelper.getCurrentCoordinates(getApplication())
+            coordsResult.onSuccess { coords ->
+                val resolvedResult = placesRepository.reverseGeocode(coords, getApplication())
+                resolvedResult.onSuccess { resolved ->
+                    _currentGpsLocation.value = resolved
+                    setSelectedLocation(resolved)
+                }.onFailure { err ->
+                    _locationError.value = err.message ?: "Unable to resolve current address."
+                }
+            }.onFailure { err ->
+                _locationError.value = err.message ?: "Unable to fetch current GPS location."
+            }
+            _isFetchingCurrentLocation.value = false
         }
     }
 
     fun searchLocationPlaces(query: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val results = placesRepository.searchPlaces(query)
-            _placesPredictions.value = results
+        placeSearchJob?.cancel()
+        val clean = query.trim()
+        if (clean.length < 2) {
+            _placesPredictions.value = emptyList()
+            _placeSearchError.value = null
+            _isSearchingPlaces.value = false
+            return
+        }
+        placeSearchJob = viewModelScope.launch {
+            _isSearchingPlaces.value = true
+            _placeSearchError.value = null
+            kotlinx.coroutines.delay(250)
+            val bias = _currentGpsLocation.value?.coordinates ?: _selectedLocation.value.coordinates
+            val outcome = placesRepository.searchPlacePredictions(clean, biasCoords = bias)
+            _placesPredictions.value = outcome.predictions
+            _placeSearchError.value = outcome.errorMessage
+            _isSearchingPlaces.value = false
+        }
+    }
+
+    fun selectPlacePrediction(prediction: PlacePrediction, onResolved: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isResolvingPlace.value = true
+            _placeSearchError.value = null
+            val result = placesRepository.getPlaceDetails(prediction.placeId)
+            result.onSuccess { resolved ->
+                _placesPredictions.value = emptyList()
+                setSelectedLocation(resolved)
+                onResolved()
+            }.onFailure { err ->
+                _placeSearchError.value = err.message ?: "Could not fetch details for selected address."
+            }
+            _isResolvingPlace.value = false
         }
     }
 
@@ -340,6 +440,11 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
         userPrefs.locationId = location.id
         userPrefs.locationArea = location.area
         userPrefs.locationAddress = location.fullAddress
+        userPrefs.locationCity = location.city
+        userPrefs.locationState = location.state
+        userPrefs.locationPincode = location.pincode
+        userPrefs.locationLat = location.coordinates.latitude
+        userPrefs.locationLng = location.coordinates.longitude
 
         // Recalculate dynamic distance from new coordinates for all 50+ registered pharmacies
         viewModelScope.launch(Dispatchers.IO) {

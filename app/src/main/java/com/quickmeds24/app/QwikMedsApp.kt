@@ -23,7 +23,13 @@ fun QwikMedsApp(
     val currentScreen by appViewModel.currentScreen.collectAsState()
     val selectedLocation by appViewModel.selectedLocation.collectAsState()
     val availableLocations by appViewModel.availableLocations.collectAsState()
+    val currentGpsLocation by appViewModel.currentGpsLocation.collectAsState()
+    val isFetchingCurrentLocation by appViewModel.isFetchingCurrentLocation.collectAsState()
+    val locationError by appViewModel.locationError.collectAsState()
     val placesPredictions by appViewModel.placesPredictions.collectAsState()
+    val isSearchingPlaces by appViewModel.isSearchingPlaces.collectAsState()
+    val isResolvingPlace by appViewModel.isResolvingPlace.collectAsState()
+    val placeSearchError by appViewModel.placeSearchError.collectAsState()
     val pharmacies by appViewModel.pharmacies.collectAsState()
     val candidatePharmacies by appViewModel.candidatePharmacies.collectAsState()
     val searchResults by appViewModel.searchResults.collectAsState()
@@ -77,10 +83,19 @@ fun QwikMedsApp(
 
             "location" -> LocationScreen(
                 selectedLocation = selectedLocation,
-                availableLocations = availableLocations,
+                currentGpsLocation = currentGpsLocation,
+                isFetchingCurrentLocation = isFetchingCurrentLocation,
+                locationError = locationError,
                 placesPredictions = placesPredictions,
+                isSearchingPlaces = isSearchingPlaces,
+                isResolvingPlace = isResolvingPlace,
+                placeSearchError = placeSearchError,
+                onRequestCurrentLocation = { appViewModel.fetchCurrentLocation() },
                 onSearchPlaces = { appViewModel.searchLocationPlaces(it) },
-                onSelectLocation = { appViewModel.setSelectedLocation(it) },
+                onSelectPlacePrediction = { prediction ->
+                    appViewModel.selectPlacePrediction(prediction)
+                },
+                onSelectCurrentLocation = { appViewModel.setSelectedLocation(it) },
                 onConfirmLocation = { appViewModel.navigateTo("home") },
                 onBack = { appViewModel.handleBackPressed() }
             )
