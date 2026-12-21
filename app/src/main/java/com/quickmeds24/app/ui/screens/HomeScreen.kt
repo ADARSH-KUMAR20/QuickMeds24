@@ -47,9 +47,13 @@ fun HomeScreen(
     onLocationClick: () -> Unit,
     onCartClick: () -> Unit,
     onPharmacyClick: (Pharmacy) -> Unit,
+    emptyServiceMessage: String? = null,
+    userPhone: String = "",
+    onLogout: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showPreviousOrdersDialog by remember { mutableStateOf(false) }
+    var showAccountDialog by remember { mutableStateOf(false) }
     var displayedPharmacyCount by remember { mutableStateOf(5) }
     var isLoadingFarPharmacies by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
@@ -85,6 +89,23 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Account / Session & Logout Button
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Slate50)
+                            .clickable { showAccountDialog = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Account & Session",
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     // Previous Orders Icon Button (Placed right next to Cart Icon)
                     Box(
                         modifier = Modifier
@@ -413,6 +434,45 @@ fun HomeScreen(
                     }
                 }
 
+                // Empty state when no pharmacies exist within 50 km
+                if (pharmacies.isEmpty() && !isRefreshing) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = Slate50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Slate200, RoundedCornerShape(18.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOff,
+                                    contentDescription = null,
+                                    tint = Slate400,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = emptyServiceMessage ?: "Services are not present here",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate800
+                                )
+                                Text(
+                                    text = "No verified pharmacy found within 50 km of your selected location.",
+                                    fontSize = 12.sp,
+                                    color = Slate500
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Nearby Pharmacy Cards with balanced flex, text truncation, and clean sector badge
                 val visiblePharmacies = pharmacies.take(displayedPharmacyCount)
                 items(visiblePharmacies, key = { it.id }) { pharmacy ->
@@ -676,6 +736,75 @@ fun HomeScreen(
             PreviousOrdersDialog(
                 orders = deliveredOrders,
                 onDismiss = { showPreviousOrdersDialog = false }
+            )
+        }
+
+        // Account / Session Status & Logout Dialog (great for verifying JWT + Refresh Token)
+        if (showAccountDialog) {
+            val tm = com.quickmeds24.app.data.local.TokenManager
+            val minsLeft = ((tm.accessExpiresAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+            AlertDialog(
+                onDismissRequest = { showAccountDialog = false },
+                containerColor = Color.White,
+                shape = RoundedCornerShape(20.dp),
+                title = {
+                    Text(
+                        text = "Account & Session",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate900
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Phone: ${tm.userPhone ?: userPhone.ifBlank { "Not signed in" }}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Slate800
+                        )
+                        Text(
+                            text = "Environment: ${com.quickmeds24.app.data.api.ApiConfig.environment.envName}",
+                            fontSize = 12.sp,
+                            color = PrimaryBlue,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Server: ${com.quickmeds24.app.data.api.ApiConfig.apiBaseUrl}",
+                            fontSize = 10.sp,
+                            color = Slate500
+                        )
+                        HorizontalDivider(color = Slate200, modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = if (tm.hasValidSession()) "Access Token (JWT): Active (~${minsLeft}m left)" else "Access Token: None",
+                            fontSize = 11.sp,
+                            color = if (tm.hasValidSession()) AccentGreen else Slate500,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (!tm.refreshToken.isNullOrBlank()) "Refresh Token: Stored securely (Encrypted)" else "Refresh Token: None",
+                            fontSize = 11.sp,
+                            color = Slate600
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showAccountDialog = false
+                            onLogout()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(text = "Sign Out", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAccountDialog = false }) {
+                        Text(text = "Close", color = Slate600, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             )
         }
     }

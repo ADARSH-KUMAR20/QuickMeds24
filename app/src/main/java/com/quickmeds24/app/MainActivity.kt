@@ -1,11 +1,17 @@
 package com.quickmeds24.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import com.quickmeds24.app.theme.QuickMedsTheme
+import com.quickmeds24.app.utils.NotificationHelper
 import com.quickmeds24.app.viewmodel.QwikMedsViewModel
 import com.quickmeds24.app.viewmodel.RiderTrackingViewModel
 
@@ -14,8 +20,19 @@ class MainActivity : ComponentActivity() {
     private val appViewModel: QwikMedsViewModel by viewModels()
     private val trackingViewModel: RiderTrackingViewModel by viewModels()
 
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* handled */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        NotificationHelper.initChannel(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
 
         // Attach lifecycle observer for automatic 5s active vs 30s-1min background throttling
         lifecycle.addObserver(trackingViewModel)

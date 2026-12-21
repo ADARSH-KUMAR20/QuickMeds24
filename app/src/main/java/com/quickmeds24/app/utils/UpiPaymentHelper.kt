@@ -56,6 +56,8 @@ object UpiPaymentHelper {
             else -> null
         }
 
+        // With <queries> declared in AndroidManifest.xml, resolveActivity works on Android 11+ (API 30+).
+        // Always return the direct package intent when present, else generic UPI chooser.
         if (targetPackage != null) {
             val directIntent = Intent(Intent.ACTION_VIEW, upiUri).apply {
                 setPackage(targetPackage)
@@ -66,14 +68,10 @@ object UpiPaymentHelper {
         }
 
         val genericIntent = Intent(Intent.ACTION_VIEW, upiUri)
-        return if (genericIntent.resolveActivity(context.packageManager) != null) {
-            Intent.createChooser(
-                genericIntent,
-                "Pay ₹${String.format(Locale.US, "%.2f", amount)} with UPI"
-            )
-        } else {
-            null
-        }
+        return Intent.createChooser(
+            genericIntent,
+            "Pay ₹${String.format(Locale.US, "%.2f", amount)} with UPI"
+        )
     }
 
     /**

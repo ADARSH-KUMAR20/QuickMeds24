@@ -92,7 +92,12 @@ fun CartScreen(
             payeeName = order.payeeName
         )
         if (intent != null) {
-            upiLauncher.launch(intent)
+            try {
+                upiLauncher.launch(intent)
+            } catch (e: Exception) {
+                noUpiAppMessage = "Could not open UPI app (${e.message ?: "not installed"}). Confirm ₹${String.format(Locale.US, "%.2f", order.testPaymentAmount)} test payment below."
+                showPaymentConfirmDialog = true
+            }
         } else {
             noUpiAppMessage = "No UPI app installed on this device. You can confirm the ₹${String.format(Locale.US, "%.2f", order.testPaymentAmount)} test payment below to start the rider."
             showPaymentConfirmDialog = true

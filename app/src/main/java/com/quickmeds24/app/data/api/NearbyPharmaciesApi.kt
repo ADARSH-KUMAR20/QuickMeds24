@@ -35,6 +35,8 @@ data class PharmacyDto(
 
 data class NearbyPharmaciesResponse(
     @SerializedName("items") val items: List<PharmacyDto>,
+    @SerializedName("availabilityStatus") val availabilityStatus: String? = null,
+    @SerializedName("message") val message: String? = null,
     @SerializedName("appliedRadiusKm") val appliedRadiusKm: Double,
     @SerializedName("nextRadiusKm") val nextRadiusKm: Double?,
     @SerializedName("maxRadiusKm") val maxRadiusKm: Double,
@@ -67,6 +69,7 @@ data class MedicineSearchItemDto(
 data class MedicineSearchResponse(
     @SerializedName("items") val items: List<MedicineSearchItemDto>,
     @SerializedName("availabilityStatus") val availabilityStatus: String,
+    @SerializedName("message") val message: String? = null,
     @SerializedName("appliedRadiusKm") val appliedRadiusKm: Double,
     @SerializedName("nextRadiusKm") val nextRadiusKm: Double?,
     @SerializedName("maxRadiusKm") val maxRadiusKm: Double,
@@ -85,7 +88,7 @@ interface NearbyPharmaciesApi {
         @Query("lat") latitude: Double = 28.4735,
         @Query("lng") longitude: Double = 77.5098,
         @Query("radiusKm") radiusKm: Double = 2.0,
-        @Query("maxRadiusKm") maxRadiusKm: Double = 10.0,
+        @Query("maxRadiusKm") maxRadiusKm: Double = 50.0,
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 20
     ): NearbyPharmaciesResponse
@@ -98,7 +101,7 @@ interface NearbyPharmaciesApi {
         @Query("pharmacyId") pharmacyId: String? = null,
         @Query("category") category: String? = null,
         @Query("radiusKm") radiusKm: Double = 2.0,
-        @Query("maxRadiusKm") maxRadiusKm: Double = 10.0,
+        @Query("maxRadiusKm") maxRadiusKm: Double = 50.0,
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 20
     ): MedicineSearchResponse
@@ -112,16 +115,75 @@ interface NearbyPharmaciesApi {
         @Body request: ConfirmPaymentRequestDto
     ): OrderTrackingResponseDto
 
+    @GET("api/v1/orders/my-history")
+    suspend fun getMyOrderHistory(): UserOrderHistoryResponseDto
+
     @GET("api/v1/orders/{orderId}/tracking")
     suspend fun getOrderTracking(
         @Path("orderId") orderId: String
+    ): OrderTrackingResponseDto
+
+    @POST("api/v1/orders/{orderId}/expand-wave")
+    suspend fun expandOrderWave(
+        @Path("orderId") orderId: String,
+        @Body request: ExpandWaveRequestDto
     ): OrderTrackingResponseDto
 
     @POST("api/v1/orders/{orderId}/cancel")
     suspend fun cancelOrder(
         @Path("orderId") orderId: String
     ): OrderTrackingResponseDto
+
+    @POST("api/v1/auth/firebase-phone")
+    suspend fun loginWithFirebasePhone(
+        @Body request: FirebasePhoneLoginRequestDto
+    ): AuthTokensResponseDto
+
+    @POST("api/v1/auth/refresh")
+    suspend fun refreshSession(
+        @Body request: RefreshTokenRequestDto
+    ): AuthTokensResponseDto
+
+    @POST("api/v1/auth/logout")
+    suspend fun logout(
+        @Body request: LogoutRequestDto
+    )
+
+    @GET("api/v1/auth/me")
+    suspend fun getMe(): AuthUserDto
 }
+
+data class FirebasePhoneLoginRequestDto(
+    @SerializedName("firebaseIdToken") val firebaseIdToken: String,
+    @SerializedName("devicePlatform") val devicePlatform: String = "ANDROID_USER",
+    @SerializedName("fullName") val fullName: String? = null
+)
+
+data class RefreshTokenRequestDto(
+    @SerializedName("refreshToken") val refreshToken: String,
+    @SerializedName("devicePlatform") val devicePlatform: String = "ANDROID_USER"
+)
+
+data class LogoutRequestDto(
+    @SerializedName("refreshToken") val refreshToken: String?
+)
+
+data class AuthUserDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("role") val role: String,
+    @SerializedName("fullName") val fullName: String,
+    @SerializedName("phone") val phone: String?,
+    @SerializedName("email") val email: String?,
+    @SerializedName("isPhoneVerified") val isPhoneVerified: Boolean
+)
+
+data class AuthTokensResponseDto(
+    @SerializedName("accessToken") val accessToken: String,
+    @SerializedName("refreshToken") val refreshToken: String,
+    @SerializedName("tokenType") val tokenType: String,
+    @SerializedName("expiresInSeconds") val expiresInSeconds: Long,
+    @SerializedName("user") val user: AuthUserDto
+)
 
 data class CreateOrderItemDto(
     @SerializedName("medicineId") val medicineId: String? = null,
@@ -230,6 +292,46 @@ data class TrackingRiderDto(
     @SerializedName("capturedAt") val capturedAt: String?
 )
 
+data class ExpandWaveRequestDto(
+    @SerializedName("radiusKm") val radiusKm: Int,
+    @SerializedName("waveNumber") val waveNumber: Int
+)
+
+data class UserOrderHistoryItemDto(
+    @SerializedName("orderId") val orderId: String,
+    @SerializedName("orderCode") val orderCode: String,
+    @SerializedName("orderStatus") val orderStatus: String,
+    @SerializedName("paymentStatus") val paymentStatus: String,
+    @SerializedName("paymentMethod") val paymentMethod: String,
+    @SerializedName("pharmacyName") val pharmacyName: String,
+    @SerializedName("pharmacySector") val pharmacySector: String,
+    @SerializedName("pharmacyAddress") val pharmacyAddress: String,
+    @SerializedName("itemsSummary") val itemsSummary: String,
+    @SerializedName("itemCount") val itemCount: Int,
+    @SerializedName("totalAmount") val totalAmount: Double,
+    @SerializedName("deliveryOtp") val deliveryOtp: String,
+    @SerializedName("placedAt") val placedAt: String?,
+    @SerializedName("deliveredAt") val deliveredAt: String?
+)
+
+data class UserOrderHistoryResponseDto(
+    @SerializedName("orders") val orders: List<UserOrderHistoryItemDto> = emptyList()
+)
+
+data class PharmacyRequestHistoryDto(
+    @SerializedName("requestId") val requestId: String,
+    @SerializedName("pharmacyId") val pharmacyId: String,
+    @SerializedName("pharmacyName") val pharmacyName: String,
+    @SerializedName("branch") val branch: String,
+    @SerializedName("address") val address: String,
+    @SerializedName("waveNumber") val waveNumber: Int,
+    @SerializedName("distanceKm") val distanceKm: Double,
+    @SerializedName("status") val status: String,
+    @SerializedName("rejectionReason") val rejectionReason: String?,
+    @SerializedName("requestedAt") val requestedAt: String?,
+    @SerializedName("respondedAt") val respondedAt: String?
+)
+
 data class OrderTrackingResponseDto(
     @SerializedName("mode") val mode: String,
     @SerializedName("orderId") val orderId: String,
@@ -244,5 +346,9 @@ data class OrderTrackingResponseDto(
     @SerializedName("pharmacy") val pharmacy: TrackingPharmacyDto,
     @SerializedName("delivery") val delivery: TrackingDeliveryDto,
     @SerializedName("shipment") val shipment: TrackingShipmentDto?,
-    @SerializedName("rider") val rider: TrackingRiderDto?
+    @SerializedName("rider") val rider: TrackingRiderDto?,
+    @SerializedName("pharmacyRequests") val pharmacyRequests: List<PharmacyRequestHistoryDto> = emptyList(),
+    @SerializedName("routingExpiresAt") val routingExpiresAt: String? = null,
+    @SerializedName("routingElapsedSeconds") val routingElapsedSeconds: Int? = null,
+    @SerializedName("autoCancelRemainingSeconds") val autoCancelRemainingSeconds: Int? = null
 )

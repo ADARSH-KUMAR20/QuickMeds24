@@ -1,5 +1,6 @@
 package com.quickmeds24.app.viewmodel
 
+import android.app.Activity
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,8 +9,12 @@ import com.quickmeds24.app.data.api.ConfirmPaymentRequestDto
 import com.quickmeds24.app.data.api.CreateOrderItemDto
 import com.quickmeds24.app.data.api.CreateOrderRequestDto
 import com.quickmeds24.app.data.api.CreateOrderResponseDto
+import com.quickmeds24.app.data.api.FirebasePhoneLoginRequestDto
+import com.quickmeds24.app.data.api.LogoutRequestDto
 import com.quickmeds24.app.data.api.PlacePrediction
 import com.quickmeds24.app.data.api.PlacesRepository
+import com.quickmeds24.app.data.local.TokenManager
+import com.quickmeds24.app.utils.FirebasePhoneAuthHelper
 import com.quickmeds24.app.utils.UpiPaymentHelper
 import com.quickmeds24.app.utils.DeviceLocationHelper
 import kotlinx.coroutines.Job
@@ -29,9 +34,15 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     private val placesRepository = PlacesRepository()
     val userPrefs = UserPreferencesManager(application.applicationContext)
 
-    // Current Screen Name and BackStack
-    private val navigationStack = mutableListOf("splash")
-    private val _currentScreen = MutableStateFlow("splash")
+    // Ensure EncryptedSharedPreferences is initialized BEFORE determining the start screen
+    private val initialScreen: String = run {
+        TokenManager.init(application.applicationContext)
+        if (TokenManager.hasValidSession()) "home" else "splash"
+    }
+
+    // Current Screen Name and BackStack (skips Splash/Get Started completely when logged in!)
+    private val navigationStack = mutableListOf(initialScreen)
+    private val _currentScreen = MutableStateFlow(initialScreen)
     val currentScreen: StateFlow<String> = _currentScreen.asStateFlow()
 
     // Location (Restored from UserDefaults or default Alpha 1)
@@ -77,13 +88,19 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     private var activeSearchJob: Job? = null
     private var activeSearchVersion: Long = 0L
 
-    // Pharmacies & Catalog (50+ Pharmacies, 500+ medicines each)
+    // Pharmacies & Catalog (Live PostgreSQL + PostGIS, up to 50 km)
     private val _pharmacies = MutableStateFlow<List<Pharmacy>>(emptyList())
     val pharmacies: StateFlow<List<Pharmacy>> = _pharmacies.asStateFlow()
+
+    private val _pharmacyStatusMessage = MutableStateFlow<String?>(null)
+    val pharmacyStatusMessage: StateFlow<String?> = _pharmacyStatusMessage.asStateFlow()
 
     // Fast Paginated Search State (Showing 5 initially, then paginate +5 more)
     private val _searchResults = MutableStateFlow<List<MedicineSearchResult>>(emptyList())
     val searchResults: StateFlow<List<MedicineSearchResult>> = _searchResults.asStateFlow()
+
+    private val _searchStatusMessage = MutableStateFlow<String?>(null)
+    val searchStatusMessage: StateFlow<String?> = _searchStatusMessage.asStateFlow()
 
     // Selected Pharmacy Filter (When user clicks a specific pharmacy like Wellness Forever to see its medicines)
     private val _selectedPharmacyFilter = MutableStateFlow<Pharmacy?>(null)
@@ -156,22 +173,197 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     // Delivery Partner Fee / Rider Pay fixed at ₹30.00
     val riderPay: Double = 30.0
 
-    // Auth: CLEAN START - NO HARDCODED PREFILL
-    val userPhone = MutableStateFlow(userPrefs.userPhone)
+    // Auth: Real Firebase Phone Auth + Backend JWT Access/Refresh Session
+    val userPhone = MutableStateFlow(TokenManager.userPhone ?: userPrefs.userPhone)
     val otpDigits = MutableStateFlow(listOf("", "", "", "", "", ""))
+    private val _isSendingOtp = MutableStateFlow(false)
+    val isSendingOtp: StateFlow<Boolean> = _isSendingOtp.asStateFlow()
+    private val _isVerifyingOtp = MutableStateFlow(false)
+    val isVerifyingOtp: StateFlow<Boolean> = _isVerifyingOtp.asStateFlow()
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+    private val _autoFilledOtp = MutableStateFlow("")
+    val autoFilledOtp: StateFlow<String> = _autoFilledOtp.asStateFlow()
 
     // Pull-to-refresh reload state
     val isRefreshing = MutableStateFlow(false)
 
     init {
+        TokenManager.init(application.applicationContext)
         loadInitialData()
         setupDebouncedSearch()
+        observeSessionExpiry()
+        if (TokenManager.hasValidSession()) {
+            refreshUserOrderHistory()
+            syncActiveOrderWithServer()
+        }
+    }
+
+    /**
+     * Checks whether the locally cached activeOrderId still exists and is active on PostgreSQL.
+     * Automatically removes the stale Home Screen "Track Live Order" card if the order was
+     * deleted (404), cancelled, or already completed on the backend.
+     */
+    fun syncActiveOrderWithServer() {
+        val orderId = userPrefs.activeOrderId.trim()
+        if (!userPrefs.hasActiveOrder || orderId.isBlank()) return
+        val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        if (!uuidRegex.matches(orderId)) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val res = ApiClient.nearbyPharmaciesApi.getOrderTracking(orderId)
+                val st = res.orderStatus.uppercase()
+                if (st == "CANCELLED" || st == "COMPLETED" || st == "UNAVAILABLE_WITHIN_10KM" || st == "UNAVAILABLE_WITHIN_50KM") {
+                    _hasActiveOrder.value = false
+                    userPrefs.clearActiveOrder()
+                }
+            } catch (e: retrofit2.HttpException) {
+                if (e.code() == 404) {
+                    _hasActiveOrder.value = false
+                    userPrefs.clearActiveOrder()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun observeSessionExpiry() {
+        viewModelScope.launch {
+            TokenManager.sessionExpiredEvents.collect {
+                _authError.value = "Session expired. Please verify your phone number again."
+                userPrefs.isLoggedIn = false
+                navigationStack.clear()
+                navigationStack.add("get_started")
+                _currentScreen.value = "get_started"
+            }
+        }
+    }
+
+    fun onSplashContinue() {
+        if (TokenManager.hasValidSession()) {
+            userPrefs.isLoggedIn = true
+            userPhone.value = TokenManager.userPhone ?: userPrefs.userPhone
+            navigateTo("home")
+        } else {
+            navigateTo("get_started")
+        }
+    }
+
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
+    fun sendPhoneOtp(activity: Activity, e164Phone: String, isResend: Boolean = false) {
+        _isSendingOtp.value = true
+        _authError.value = null
+        _autoFilledOtp.value = ""
+        userPhone.value = e164Phone
+
+        FirebasePhoneAuthHelper.sendOtp(
+            activity = activity,
+            e164Phone = e164Phone,
+            isResend = isResend,
+            onCodeSent = {
+                _isSendingOtp.value = false
+                if (!isResend) {
+                    navigateTo("otp")
+                }
+            },
+            onAutoVerified = { firebaseIdToken, smsCode ->
+                _isSendingOtp.value = false
+                if (!smsCode.isNullOrBlank()) {
+                    _autoFilledOtp.value = smsCode
+                }
+                exchangeFirebaseTokenWithBackend(firebaseIdToken)
+            },
+            onError = { message ->
+                _isSendingOtp.value = false
+                _authError.value = message
+            }
+        )
+    }
+
+    fun verifyManualOtp(otpCode: String) {
+        _isVerifyingOtp.value = true
+        _authError.value = null
+
+        FirebasePhoneAuthHelper.verifyCode(
+            otpCode = otpCode,
+            onSuccess = { firebaseIdToken ->
+                exchangeFirebaseTokenWithBackend(firebaseIdToken)
+            },
+            onError = { message ->
+                _isVerifyingOtp.value = false
+                _authError.value = message
+            }
+        )
+    }
+
+    private fun exchangeFirebaseTokenWithBackend(firebaseIdToken: String) {
+        _isVerifyingOtp.value = true
+        _authError.value = null
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val res = ApiClient.nearbyPharmaciesApi.loginWithFirebasePhone(
+                    FirebasePhoneLoginRequestDto(
+                        firebaseIdToken = firebaseIdToken,
+                        devicePlatform = "ANDROID_USER"
+                    )
+                )
+                TokenManager.saveSession(
+                    accessToken = res.accessToken,
+                    refreshToken = res.refreshToken,
+                    expiresInSeconds = res.expiresInSeconds,
+                    userId = res.user.id,
+                    userPhone = res.user.phone,
+                    userName = res.user.fullName
+                )
+                userPrefs.isLoggedIn = true
+                userPrefs.userPhone = res.user.phone ?: userPhone.value
+                userPrefs.userName = res.user.fullName
+                userPhone.value = res.user.phone ?: userPhone.value
+
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _isVerifyingOtp.value = false
+                    refreshUserOrderHistory()
+                    navigationStack.clear()
+                    navigationStack.add("location")
+                    _currentScreen.value = "location"
+                }
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _isVerifyingOtp.value = false
+                    _authError.value = e.message ?: "Unable to verify session with server. Please retry."
+                }
+            }
+        }
+    }
+
+    fun logout() {
+        val currentRefresh = TokenManager.refreshToken
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                ApiClient.nearbyPharmaciesApi.logout(LogoutRequestDto(refreshToken = currentRefresh))
+            } catch (_: Exception) {
+            }
+            FirebasePhoneAuthHelper.signOut()
+            TokenManager.clearSession(notifyExpired = false)
+            userPrefs.isLoggedIn = false
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                navigationStack.clear()
+                navigationStack.add("get_started")
+                _currentScreen.value = "get_started"
+            }
+        }
     }
 
     private fun loadInitialData() {
         viewModelScope.launch(Dispatchers.IO) {
             val data = pharmacyRepository.getPharmacyData(_selectedLocation.value)
             _pharmacies.value = data.pharmacies
+            _pharmacyStatusMessage.value = data.statusMessage
             _availableLocations.value = data.availableLocations
 
             // Set default targeted pharmacy in Alpha 1 or Alpha 2
@@ -193,7 +385,10 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
             pharmacyRepository.clearCache()
             val data = pharmacyRepository.getPharmacyData(_selectedLocation.value)
             _pharmacies.value = data.pharmacies
+            _pharmacyStatusMessage.value = data.statusMessage
             executeSearch(_searchQuery.value, page = 1)
+            syncActiveOrderWithServer()
+            refreshUserOrderHistory()
             kotlinx.coroutines.delay(600)
             isRefreshing.value = false
         }
@@ -234,6 +429,8 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     fun selectPharmacy(pharmacy: Pharmacy) {
         _selectedPharmacyFilter.value = pharmacy
         _searchQuery.value = ""
+        _searchResults.value = emptyList()
+        _searchStatusMessage.value = null
         cancelAndLaunchSearch("", page = 1)
         navigateTo("search")
     }
@@ -241,6 +438,8 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     fun clearPharmacyFilter() {
         _selectedPharmacyFilter.value = null
         _searchQuery.value = ""
+        _searchResults.value = emptyList()
+        _searchStatusMessage.value = null
         cancelAndLaunchSearch("", page = 1)
     }
 
@@ -269,6 +468,7 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
 
             if (page == 1) {
                 _searchResults.value = paged.items
+                _searchStatusMessage.value = paged.statusMessage
             } else {
                 val existingKeys = _searchResults.value
                     .map { "${it.pharmacy.id}|${it.medicine.id}" }
@@ -466,6 +666,7 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
             pharmacyRepository.clearCache()
             val data = pharmacyRepository.getPharmacyData(location)
             _pharmacies.value = data.pharmacies
+            _pharmacyStatusMessage.value = data.statusMessage
             executeSearch(_searchQuery.value, page = 1)
         }
     }
@@ -651,7 +852,8 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
                 _isProcessingOrder.value = false
 
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    navigateTo("tracking")
+                    // MUST show expanding-radius notifying pharmacies screen until a pharmacy accepts!
+                    navigateTo("order_placed")
                     onDispatched(tracking.orderId)
                 }
             } catch (e: Exception) {
@@ -706,24 +908,56 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Completes and archives delivered order, saving to Previous Orders and removing live track section.
+     * Fetches the authenticated user's REAL order history from PostgreSQL (mapped via JWT customer_id).
+     */
+    fun refreshUserOrderHistory() {
+        if (!TokenManager.hasValidSession()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val res = ApiClient.nearbyPharmaciesApi.getMyOrderHistory()
+                val mapped = res.orders
+                    .filter { it.orderStatus.equals("COMPLETED", ignoreCase = true) || it.orderStatus.equals("DELIVERED_PAYMENT_PENDING", ignoreCase = true) }
+                    .map { o ->
+                        DeliveredOrder(
+                            orderId = o.orderCode,
+                            pharmacyName = o.pharmacyName,
+                            pharmacySector = o.pharmacySector,
+                            pharmacyAddress = o.pharmacyAddress,
+                            itemsSummary = o.itemsSummary,
+                            itemCount = o.itemCount,
+                            totalAmount = o.totalAmount,
+                            riderPay = 0.0,
+                            deliveredTimeIst = if (!o.deliveredAt.isNullOrBlank()) "Delivered • ${o.orderCode}" else "Completed",
+                            deliveryOtp = o.deliveryOtp,
+                            paymentMethod = o.paymentMethod
+                        )
+                    }
+                _deliveredOrders.value = mapped
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Completes and archives delivered order, refreshing real user history from DB and returning to Home.
      */
     fun completeOrderAndArchive() {
         val completedOrder = DeliveredOrder(
-            orderId = _activeOrderId.value.ifEmpty { "QM-8847" },
+            orderId = _activeOrderId.value.ifEmpty { "QM-ORDER" },
             pharmacyName = pendingPharmacyName.ifEmpty { userPrefs.orderPharmacyName },
             pharmacySector = pendingPharmacySector.ifEmpty { userPrefs.orderPharmacySector },
-            pharmacyAddress = pendingPharmacyAddress.ifEmpty { "Main Sector Market, Greater Noida" },
+            pharmacyAddress = pendingPharmacyAddress.ifEmpty { "Greater Noida" },
             itemsSummary = pendingOrderSummary.ifEmpty { "Medicines delivered successfully" },
-            itemCount = if (pendingOrderItemCount > 0) pendingOrderItemCount else 2,
-            totalAmount = if (pendingOrderTotal > 0) pendingOrderTotal else 145.0,
-            riderPay = riderPay,
+            itemCount = if (pendingOrderItemCount > 0) pendingOrderItemCount else 1,
+            totalAmount = pendingOrderTotal,
+            riderPay = 0.0,
             deliveredTimeIst = "Delivered at ${TimeUtils.formatCurrentIstTime()} IST",
-            deliveryOtp = "4821",
+            deliveryOtp = userPrefs.deliveryOtp,
             paymentMethod = _selectedPaymentMethod.value.displayName
         )
         userPrefs.saveDeliveredOrder(completedOrder)
         _deliveredOrders.value = userPrefs.getDeliveredOrders()
+        refreshUserOrderHistory()
 
         _hasActiveOrder.value = false
         userPrefs.hasActiveOrder = false

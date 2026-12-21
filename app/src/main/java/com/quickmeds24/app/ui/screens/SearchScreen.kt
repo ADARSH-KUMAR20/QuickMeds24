@@ -60,6 +60,7 @@ fun SearchScreen(
     onUpdateQuantity: (String, Int) -> Unit,
     onViewCart: () -> Unit,
     onBack: () -> Unit,
+    emptyServiceMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     val totalCartCount = cartItems.sumOf { it.quantity }
@@ -716,6 +717,41 @@ fun SearchScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(text = "Load More Medicines (+5)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
+                        }
+                    }
+                }
+
+                // Empty state when no medicines found within 50 km (no fake fallbacks)
+                if (searchResults.isEmpty() && !isSearching) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp, horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SearchOff,
+                                contentDescription = null,
+                                tint = Slate400,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = emptyServiceMessage ?: "Services are not present here",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Slate800
+                            )
+                            Text(
+                                text = if (selectedPharmacy != null) {
+                                    "No medicines found for ${selectedPharmacy.name}. Pull down to retry."
+                                } else {
+                                    "Checked up to 50 km around your location."
+                                },
+                                fontSize = 12.sp,
+                                color = Slate500
+                            )
                         }
                     }
                 }

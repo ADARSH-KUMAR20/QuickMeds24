@@ -121,34 +121,7 @@ class UserPreferencesManager(context: Context) {
     fun getDeliveredOrders(): List<DeliveredOrder> {
         val json = prefs.getString(KEY_DELIVERED_ORDERS, null)
         if (json.isNullOrBlank()) {
-            return listOf(
-                DeliveredOrder(
-                    orderId = "QM-7291",
-                    pharmacyName = "Sharma Medical Store",
-                    pharmacySector = "Alpha 1",
-                    pharmacyAddress = "Shop 14, Commercial Belt, Alpha 1, Greater Noida",
-                    itemsSummary = "Telma 40mg (1x), Paracetamol 650mg (1x)",
-                    itemCount = 2,
-                    totalAmount = 145.0,
-                    riderPay = 30.0,
-                    deliveredTimeIst = "Delivered at 08:35 PM IST",
-                    deliveryOtp = "4821",
-                    paymentMethod = "Google Pay UPI"
-                ),
-                DeliveredOrder(
-                    orderId = "QM-6184",
-                    pharmacyName = "Wellness Forever Alpha 2",
-                    pharmacySector = "Alpha 2",
-                    pharmacyAddress = "Shop 8, Main Sector Market, Alpha 2, Greater Noida",
-                    itemsSummary = "Dolo 650mg (1x), Cetirizine 10mg (1x)",
-                    itemCount = 2,
-                    totalAmount = 98.0,
-                    riderPay = 30.0,
-                    deliveredTimeIst = "Delivered at 04:12 PM IST",
-                    deliveryOtp = "3190",
-                    paymentMethod = "PhonePe UPI"
-                )
-            )
+            return emptyList()
         }
         return try {
             val type = object : TypeToken<List<DeliveredOrder>>() {}.type

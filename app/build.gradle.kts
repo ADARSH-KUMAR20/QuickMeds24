@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -39,8 +40,8 @@ android {
             versionNameSuffix = "-staging"
             resValue("string", "app_name", "QwikMeds24 Staging")
             buildConfigField("String", "ENV_NAME", "\"staging\"")
-            buildConfigField("String", "API_BASE_URL", "\"https://bind-helen-displayed-install.trycloudflare.com/\"")
-            buildConfigField("String", "WS_BASE_URL", "\"wss://bind-helen-displayed-install.trycloudflare.com/\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://baking-deserve-ordering-limitation.trycloudflare.com/\"")
+            buildConfigField("String", "WS_BASE_URL", "\"wss://baking-deserve-ordering-limitation.trycloudflare.com/\"")
             manifestPlaceholders["usesCleartextTraffic"] = false
         }
         create("prod") {
@@ -106,6 +107,12 @@ dependencies {
     // Kotlin Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Firebase Phone Auth + SMS auto-retrieval + Encrypted token storage
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // OkHttp (WebSockets) & Retrofit
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

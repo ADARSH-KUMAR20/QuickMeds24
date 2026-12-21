@@ -34,6 +34,7 @@ class RiderTrackingRepository(
     private var customBackgroundIntervalSec: Long = 10L
     private var currentWaypointIndex: Int = 0
 
+    private var hasPushedAccepted = false
     private var hasPushedAssigned = false
     private var hasPushedPickedUp = false
     private var hasPushedArrived = false
@@ -79,6 +80,7 @@ class RiderTrackingRepository(
         val lastOrderId = _telemetryFlow.value?.orderId
         if (forceReset || lastOrderId != orderId || activeOrderId != orderId) {
             currentWaypointIndex = 0
+            hasPushedAccepted = false
             hasPushedAssigned = false
             hasPushedPickedUp = false
             hasPushedArrived = false
@@ -160,11 +162,20 @@ class RiderTrackingRepository(
             val telemetry = mapBackendDtoToTelemetry(dto, freqSec)
             _telemetryFlow.value = telemetry
 
+            val orderStatusUpper = dto.orderStatus.uppercase(Locale.US)
             val srStatus = dto.shipment?.statusName?.uppercase(Locale.US) ?: ""
             val riderLabel = dto.rider?.name ?: "Shiprocket rider"
             val vehicleLabel = dto.rider?.vehicleNumber?.let { " ($it)" } ?: ""
 
-            if ((srStatus == "RIDER ASSIGNED" || srStatus == "OUT FOR PICKUP") && !hasPushedAssigned && dto.rider?.name != null) {
+            if (orderStatusUpper != "ROUTING" && orderStatusUpper != "CANCELLED" && orderStatusUpper != "UNAVAILABLE_WITHIN_50KM" && !hasPushedAccepted) {
+                hasPushedAccepted = true
+                _pushNotificationFlow.value = InAppPushNotification(
+                    id = "push-accepted-${System.currentTimeMillis()}",
+                    title = "Order Accepted! ✅",
+                    message = "${dto.pharmacy.name} accepted your order and is packing it. Finding a Shiprocket rider now.",
+                    type = PushType.ORDER_CONFIRMED
+                )
+            } else if ((srStatus == "RIDER ASSIGNED" || srStatus == "OUT FOR PICKUP") && !hasPushedAssigned && dto.rider?.name != null) {
                 hasPushedAssigned = true
                 _pushNotificationFlow.value = InAppPushNotification(
                     id = "push-assigned-${System.currentTimeMillis()}",
@@ -176,7 +187,7 @@ class RiderTrackingRepository(
                 hasPushedPickedUp = true
                 _pushNotificationFlow.value = InAppPushNotification(
                     id = "push-picked-${System.currentTimeMillis()}",
-                    title = "Medicines Picked Up! 📦",
+                    title = "Medicines Handed to Rider! 📦",
                     message = "$riderLabel collected your medicines from ${dto.pharmacy.name}. Heading to ${dto.delivery.area} (~${dto.rider?.etaMinutes ?: 5} min).",
                     type = PushType.ORDER_PICKED
                 )
@@ -202,8 +213,10 @@ class RiderTrackingRepository(
         val stage = (dto.shipment?.stage ?: "PRE_ASSIGNMENT").uppercase(Locale.US)
 
         val (status, stepIndex, statusText, speedKmh, pickedUp) = when (srStatus) {
-            "ROUTING", "NEW", "SEARCHING FOR RIDER", "ACCEPTED", "PREPARING" ->
-                Five(TrackingStatus.ORDER_PLACED, 0, "Searching for nearest Shiprocket rider…", 0, false)
+            "ROUTING" ->
+                Five(TrackingStatus.ORDER_PLACED, 0, "Waiting for ${dto.pharmacy.name} to accept your order…", 0, false)
+            "NEW", "SEARCHING FOR RIDER", "ACCEPTED", "PREPARING" ->
+                Five(TrackingStatus.ORDER_PLACED, 0, "Accepted! Searching for nearest Shiprocket rider…", 0, false)
             "RIDER ASSIGNED" ->
                 Five(TrackingStatus.RIDER_ASSIGNED, 1, "Rider assigned — heading to ${dto.pharmacy.name}", 24, false)
             "OUT FOR PICKUP" ->

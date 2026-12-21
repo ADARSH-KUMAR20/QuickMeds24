@@ -31,8 +31,10 @@ fun QwikMedsApp(
     val isResolvingPlace by appViewModel.isResolvingPlace.collectAsState()
     val placeSearchError by appViewModel.placeSearchError.collectAsState()
     val pharmacies by appViewModel.pharmacies.collectAsState()
+    val pharmacyStatusMessage by appViewModel.pharmacyStatusMessage.collectAsState()
     val candidatePharmacies by appViewModel.candidatePharmacies.collectAsState()
     val searchResults by appViewModel.searchResults.collectAsState()
+    val searchStatusMessage by appViewModel.searchStatusMessage.collectAsState()
     val searchQuery by appViewModel.searchQuery.collectAsState()
     val isSearching by appViewModel.isSearching.collectAsState()
     val hasMorePages by appViewModel.hasMorePages.collectAsState()
@@ -46,6 +48,10 @@ fun QwikMedsApp(
     val orderError by appViewModel.orderError.collectAsState()
     val showBlinkitConfirmation by appViewModel.showBlinkitConfirmation.collectAsState()
     val userPhone by appViewModel.userPhone.collectAsState()
+    val isSendingOtp by appViewModel.isSendingOtp.collectAsState()
+    val isVerifyingOtp by appViewModel.isVerifyingOtp.collectAsState()
+    val authError by appViewModel.authError.collectAsState()
+    val autoFilledOtp by appViewModel.autoFilledOtp.collectAsState()
     val deliveredOrders by appViewModel.deliveredOrders.collectAsState()
     val isRefreshing by appViewModel.isRefreshing.collectAsState()
     val selectedPharmacyFilter by appViewModel.selectedPharmacyFilter.collectAsState()
@@ -69,17 +75,35 @@ fun QwikMedsApp(
     Box(modifier = Modifier.fillMaxSize()) {
         when (currentScreen) {
             "splash" -> SplashScreen(
-                onGetStarted = { appViewModel.navigateTo("get_started") }
+                onGetStarted = { appViewModel.onSplashContinue() }
             )
 
             "get_started" -> GetStartedScreen(
-                onContinueWithPhone = { appViewModel.navigateTo("otp") },
-                onContinueWithEmail = { appViewModel.navigateTo("otp") }
+                initialPhone = userPhone,
+                isSendingOtp = isSendingOtp,
+                authError = authError,
+                onSendOtp = { e164Phone ->
+                    val activity = context as? android.app.Activity
+                    if (activity != null) {
+                        appViewModel.sendPhoneOtp(activity, e164Phone, isResend = false)
+                    }
+                },
+                onClearError = { appViewModel.clearAuthError() }
             )
 
             "otp" -> OtpScreen(
                 phoneNumber = userPhone,
-                onVerifySuccess = { appViewModel.navigateTo("location") },
+                autoFilledOtp = autoFilledOtp,
+                isVerifying = isVerifyingOtp,
+                authError = authError,
+                onVerifyOtp = { code -> appViewModel.verifyManualOtp(code) },
+                onResendOtp = {
+                    val activity = context as? android.app.Activity
+                    if (activity != null && userPhone.isNotBlank()) {
+                        appViewModel.sendPhoneOtp(activity, userPhone, isResend = true)
+                    }
+                },
+                onClearError = { appViewModel.clearAuthError() },
                 onBack = { appViewModel.handleBackPressed() }
             )
 
@@ -114,8 +138,12 @@ fun QwikMedsApp(
                 activeOrderId = activeOrderId,
                 telemetry = telemetry,
                 onTrackLiveClick = {
-                    trackingViewModel.startTracking(activeOrderId)
-                    appViewModel.navigateTo("tracking")
+                    if (telemetry?.shiprocketShipmentId == null) {
+                        appViewModel.navigateTo("order_placed")
+                    } else {
+                        trackingViewModel.startTracking(activeOrderId)
+                        appViewModel.navigateTo("tracking")
+                    }
                 },
                 onOrderCompleted = {
                     trackingViewModel.stopTracking()
@@ -126,7 +154,10 @@ fun QwikMedsApp(
                 onCartClick = { appViewModel.navigateTo("cart") },
                 onPharmacyClick = { pharmacy ->
                     appViewModel.selectPharmacy(pharmacy)
-                }
+                },
+                emptyServiceMessage = pharmacyStatusMessage,
+                userPhone = userPhone,
+                onLogout = { appViewModel.logout() }
             )
 
             "search" -> SearchScreen(
@@ -145,7 +176,8 @@ fun QwikMedsApp(
                 onAddToCart = { med, pharm -> appViewModel.addToCart(med, pharm) },
                 onUpdateQuantity = { id, delta -> appViewModel.updateCartQuantity(id, delta) },
                 onViewCart = { appViewModel.navigateTo("cart") },
-                onBack = { appViewModel.handleBackPressed() }
+                onBack = { appViewModel.handleBackPressed() },
+                emptyServiceMessage = searchStatusMessage
             )
 
             "detail" -> {
@@ -227,8 +259,12 @@ fun QwikMedsApp(
                 activeOrderId = activeOrderId,
                 telemetry = telemetry,
                 onTrackLiveClick = {
-                    trackingViewModel.startTracking(activeOrderId)
-                    appViewModel.navigateTo("tracking")
+                    if (telemetry?.shiprocketShipmentId == null) {
+                        appViewModel.navigateTo("order_placed")
+                    } else {
+                        trackingViewModel.startTracking(activeOrderId)
+                        appViewModel.navigateTo("tracking")
+                    }
                 },
                 onOrderCompleted = {
                     trackingViewModel.stopTracking()

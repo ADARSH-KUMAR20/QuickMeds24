@@ -103,6 +103,14 @@ fun LiveTrackingScreen(
         ) {
             val istTime = com.quickmeds24.app.utils.TimeUtils.formatIstDeliveryTime(t.etaMinutes)
 
+            // Auto-return to Home Screen 3.5s after delivery so user sees Home & past order history
+            if (t.status == com.quickmeds24.app.data.model.TrackingStatus.DELIVERED) {
+                LaunchedEffect(t.orderId) {
+                    delay(3500L)
+                    onOrderCompleted()
+                }
+            }
+
             // Order Delivered Success & Completion Banner (Removes track section when completed)
             if (t.status == com.quickmeds24.app.data.model.TrackingStatus.DELIVERED) {
                 Card(
