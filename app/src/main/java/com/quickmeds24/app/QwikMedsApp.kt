@@ -51,6 +51,7 @@ fun QwikMedsApp(
     val userEmail by appViewModel.userEmail.collectAsState()
     val regFullName by appViewModel.regFullName.collectAsState()
     val authMode by appViewModel.authMode.collectAsState()
+    val verifiedPhoneE164 by appViewModel.verifiedPhoneE164.collectAsState()
     val isSendingOtp by appViewModel.isSendingOtp.collectAsState()
     val isVerifyingOtp by appViewModel.isVerifyingOtp.collectAsState()
     val authError by appViewModel.authError.collectAsState()
@@ -62,10 +63,19 @@ fun QwikMedsApp(
     val telemetry by trackingViewModel.telemetry.collectAsState()
     val pushNotification by trackingViewModel.pushNotification.collectAsState()
 
-    // Trigger system notification when rider milestones occur
+    // Auto-resume live tracking whenever an active backend order is restored after reinstall/login
+    LaunchedEffect(hasActiveOrder, activeOrderId) {
+        val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        if (hasActiveOrder && uuidRegex.matches(activeOrderId.trim()) && !trackingViewModel.isTrackingActive()) {
+            trackingViewModel.startTracking(activeOrderId)
+        }
+    }
+
+    // Single clean system notification per order milestone (prevents duplicate banner + system popup stacking)
     LaunchedEffect(pushNotification?.id) {
         pushNotification?.let {
             com.quickmeds24.app.utils.NotificationHelper.showSystemNotification(context, it)
+            trackingViewModel.dismissPushNotification()
         }
     }
 
@@ -85,8 +95,15 @@ fun QwikMedsApp(
                 initialFullName = regFullName,
                 initialPhone = userPhone,
                 initialMode = authMode,
+                verifiedPhoneE164 = verifiedPhoneE164,
                 isSendingOtp = isSendingOtp,
                 authError = authError,
+                onPhoneVerified = { e164Phone, idToken ->
+                    appViewModel.setVerifiedRegisterPhone(e164Phone, idToken)
+                },
+                onClearVerifiedPhone = {
+                    appViewModel.clearVerifiedRegisterPhone()
+                },
                 onSendEmailOtp = { email, mode, fullName, phone ->
                     appViewModel.sendEmailOtp(
                         email = email,

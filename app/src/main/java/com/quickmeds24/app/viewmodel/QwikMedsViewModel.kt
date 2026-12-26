@@ -175,11 +175,13 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     // Delivery Partner Fee / Rider Pay fixed at ₹30.00
     val riderPay: Double = 30.0
 
-    // Auth: Live Email OTP (Brevo) + Backend JWT Access/Refresh Session
+    // Auth: Live Email OTP (Brevo) + Live Firebase Phone OTP + Backend JWT Access/Refresh Session
     val userPhone = MutableStateFlow(TokenManager.userPhone ?: userPrefs.userPhone)
     val userEmail = MutableStateFlow("")
     val regFullName = MutableStateFlow("")
     val authMode = MutableStateFlow("LOGIN")
+    val verifiedPhoneE164 = MutableStateFlow<String?>(null)
+    val firebasePhoneIdToken = MutableStateFlow<String?>(null)
     val otpDigits = MutableStateFlow(listOf("", "", "", "", "", ""))
     private val _isSendingOtp = MutableStateFlow(false)
     val isSendingOtp: StateFlow<Boolean> = _isSendingOtp.asStateFlow()
@@ -259,6 +261,18 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
         _authError.value = null
     }
 
+    fun setVerifiedRegisterPhone(e164Phone: String, idToken: String) {
+        verifiedPhoneE164.value = e164Phone
+        firebasePhoneIdToken.value = idToken
+        userPhone.value = e164Phone
+        _authError.value = null
+    }
+
+    fun clearVerifiedRegisterPhone() {
+        verifiedPhoneE164.value = null
+        firebasePhoneIdToken.value = null
+    }
+
     private fun extractApiErrorMessage(e: Throwable, fallback: String): String {
         if (e is retrofit2.HttpException) {
             val raw = try { e.response()?.errorBody()?.string() } catch (_: Exception) { null }
@@ -328,6 +342,7 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
         val normalizedMode = authMode.value
         val cleanName = regFullName.value.trim().takeIf { it.isNotBlank() }
         val cleanPhone = userPhone.value.trim().takeIf { it.isNotBlank() }
+        val phoneToken = if (normalizedMode == "REGISTER") firebasePhoneIdToken.value else null
 
         _isVerifyingOtp.value = true
         _authError.value = null
@@ -341,6 +356,7 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
                         mode = normalizedMode,
                         fullName = cleanName,
                         phone = cleanPhone,
+                        firebasePhoneIdToken = phoneToken,
                         devicePlatform = "ANDROID_USER"
                     )
                 )
@@ -359,6 +375,8 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
 
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
                     _isVerifyingOtp.value = false
+                    verifiedPhoneE164.value = null
+                    firebasePhoneIdToken.value = null
                     refreshUserOrderHistory()
                     navigationStack.clear()
                     navigationStack.add("location")
@@ -450,6 +468,8 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
 
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
                     _isVerifyingOtp.value = false
+                    verifiedPhoneE164.value = null
+                    firebasePhoneIdToken.value = null
                     refreshUserOrderHistory()
                     navigationStack.clear()
                     navigationStack.add("location")
@@ -1031,13 +1051,43 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Fetches the authenticated user's REAL order history from PostgreSQL (mapped via JWT customer_id).
+     * Fetches the authenticated user's REAL orders from PostgreSQL (mapped via JWT customer_id).
+     * Automatically restores any active in-flight order after uninstall/reinstall or fresh login!
      */
     fun refreshUserOrderHistory() {
         if (!TokenManager.hasValidSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val res = ApiClient.nearbyPharmaciesApi.getMyOrderHistory()
+                val activeStatuses = setOf(
+                    "ROUTING",
+                    "ACCEPTED",
+                    "PREPARING",
+                    "RIDER_ASSIGNED",
+                    "OUT_FOR_DELIVERY"
+                )
+                val activeOrder = res.orders.firstOrNull {
+                    it.orderStatus.uppercase() in activeStatuses
+                }
+                if (activeOrder != null) {
+                    _activeOrderId.value = activeOrder.orderId
+                    _hasActiveOrder.value = true
+                    userPrefs.activeOrderId = activeOrder.orderId
+                    userPrefs.hasActiveOrder = true
+                    pendingPharmacyName = activeOrder.pharmacyName
+                    pendingPharmacySector = activeOrder.pharmacySector
+                    pendingPharmacyAddress = activeOrder.pharmacyAddress
+                    pendingOrderSummary = activeOrder.itemsSummary
+                    pendingOrderItemCount = activeOrder.itemCount
+                    pendingOrderTotal = activeOrder.totalAmount
+                    userPrefs.orderPharmacyName = activeOrder.pharmacyName
+                    userPrefs.orderPharmacySector = activeOrder.pharmacySector
+                    userPrefs.deliveryOtp = activeOrder.deliveryOtp
+                } else {
+                    _hasActiveOrder.value = false
+                    userPrefs.clearActiveOrder()
+                }
+
                 val mapped = res.orders
                     .filter { it.orderStatus.equals("COMPLETED", ignoreCase = true) || it.orderStatus.equals("DELIVERED_PAYMENT_PENDING", ignoreCase = true) }
                     .map { o ->

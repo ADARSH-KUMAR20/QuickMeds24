@@ -132,10 +132,13 @@ fun InteractiveMapView(
     val hasValidRider = !isSearchingRider &&
         !(currentLocation.latitude == 0.0 && currentLocation.longitude == 0.0)
 
-    // Fetch ONE clean OSRM road route per leg (never re-fetch on every GPS jitter -> zero U-turn loops!)
+    // Fetch ONE clean OSRM road route per leg, AND auto-reroute (rate-limited: > 90m off-route, max once / 10s)
+    // whenever the rider actually takes a shortcut or turns onto a different road!
     var pickupRoadLine by remember { mutableStateOf<List<GeoPoint>>(emptyList()) }
     var dropRoadLine by remember { mutableStateOf<List<GeoPoint>>(emptyList()) }
     var pickupOriginLocked by remember { mutableStateOf<GeoPoint?>(null) }
+    var lastRerouteMs by remember { mutableStateOf(0L) }
+    var rerouteTrigger by remember { mutableStateOf(0) }
 
     val shopGeo = remember(shopCoord.latitude, shopCoord.longitude) {
         GeoPoint(shopCoord.latitude, shopCoord.longitude)
@@ -158,6 +161,22 @@ fun InteractiveMapView(
         }
     }
 
+    // Live auto-reroute when rider takes a different road / U-turn (debounced >= 10s)
+    LaunchedEffect(rerouteTrigger) {
+        if (rerouteTrigger == 0 || !hasValidRider || isDelivered) return@LaunchedEffect
+        val from = GeoPoint(currentLocation.latitude, currentLocation.longitude)
+        val dest = if (isMedicinePickedUp) dropGeo else shopGeo
+        val fresh = fetchOsrmPolyline(from, dest)
+        if (fresh != null && fresh.size >= 2) {
+            if (isMedicinePickedUp) {
+                dropRoadLine = fresh
+            } else {
+                pickupRoadLine = fresh
+                pickupOriginLocked = from
+            }
+        }
+    }
+
     var mapRef by remember { mutableStateOf<MapView?>(null) }
     var shopMarkerRef by remember { mutableStateOf<Marker?>(null) }
     var homeMarkerRef by remember { mutableStateOf<Marker?>(null) }
@@ -168,6 +187,7 @@ fun InteractiveMapView(
     var lastRoadDistMeters by remember { mutableStateOf<Double?>(null) }
     var lastRoadLegPickedUp by remember { mutableStateOf(isMedicinePickedUp) }
     var lastAnimatedGeo by remember { mutableStateOf<GeoPoint?>(null) }
+    var lastBearingDeg by remember { mutableStateOf(0f) }
     var activeAnimator by remember { mutableStateOf<ValueAnimator?>(null) }
 
     fun fitCameraToBounds(map: MapView) {
@@ -351,15 +371,16 @@ fun InteractiveMapView(
                         )
                     }
 
-                    // 5. True Rapido-style turn-by-turn animation along the OSRM road polyline!
+                    // 5. Bulletproof live rider tracking — smooth rotation, auto-reroute on detours, ZERO freezes!
                     riderMarkerRef?.let { m ->
                         m.setVisible(hasValidRider && !isDelivered)
                         if (hasValidRider && !isDelivered) {
                             val rawTarget = GeoPoint(currentLocation.latitude, currentLocation.longitude)
-                            val projectedDist = tracker?.projectDistanceIfClose(rawTarget, maxSnapMeters = 240.0)
+                            val projectedDist = tracker?.projectDistanceIfClose(rawTarget, maxSnapMeters = 90.0)
                             val activeLine = if (isMedicinePickedUp) leg2LineRef else leg1LineRef
 
                             if (tracker != null && projectedDist != null) {
+                                // Rider is on the planned road -> glide turn-by-turn along vertices & trim trail
                                 val prevDist = lastRoadDistMeters
                                 if (prevDist == null) {
                                     val (pt, deg) = tracker.pointAndBearingAt(projectedDist)
@@ -368,33 +389,84 @@ fun InteractiveMapView(
                                     activeLine?.setPoints(tracker.remainingFrom(projectedDist))
                                     lastRoadDistMeters = projectedDist
                                     lastAnimatedGeo = pt
-                                } else if (projectedDist - prevDist > 4.0) {
-                                    // Smoothly follow EVERY vertex & curve along the road (never cutting corners!)
+                                    lastBearingDeg = deg
+                                } else if (kotlin.math.abs(projectedDist - prevDist) > 4.0) {
+                                    // Handles forward progress AND real reversals/U-turns without freezing!
                                     activeAnimator?.cancel()
                                     val startD = prevDist.toFloat()
                                     val endD = projectedDist.toFloat()
+                                    val startDeg = lastBearingDeg
+                                    val distDelta = kotlin.math.abs(projectedDist - prevDist)
+                                    val animDur = when {
+                                        distDelta > 150 -> 1000L
+                                        distDelta > 60 -> 1300L
+                                        else -> 1600L
+                                    }
                                     activeAnimator = ValueAnimator.ofFloat(startD, endD).apply {
-                                        duration = 1800L
+                                        duration = animDur
                                         interpolator = DecelerateInterpolator()
                                         addUpdateListener { anim ->
                                             val curD = (anim.animatedValue as Float).toDouble()
-                                            val (pt, deg) = tracker.pointAndBearingAt(curD)
+                                            val (pt, rawDeg) = tracker.pointAndBearingAt(curD)
+                                            val targetDeg = if (endD >= startD) rawDeg else (rawDeg + 180f) % 360f
+                                            val blendedDeg = (startDeg + shortestAngleDelta(startDeg, targetDeg) * anim.animatedFraction)
                                             m.position = pt
-                                            m.icon = createRiderArrowDrawable(context, deg, android.graphics.Color.parseColor("#1D4ED8"))
+                                            m.icon = createRiderArrowDrawable(context, blendedDeg, android.graphics.Color.parseColor("#1D4ED8"))
                                             activeLine?.setPoints(tracker.remainingFrom(curD))
                                             lastRoadDistMeters = curD
                                             lastAnimatedGeo = pt
+                                            lastBearingDeg = blendedDeg
                                             map.invalidate()
                                         }
                                         start()
                                     }
                                 }
-                                // If backward jitter or same position -> stay calmly right where it is!
-                            } else if (lastAnimatedGeo == null) {
-                                // Only place raw initial point before road finishes loading (never jump erratically)
-                                m.position = rawTarget
-                                m.icon = createRiderArrowDrawable(context, 0f, android.graphics.Color.parseColor("#1D4ED8"))
-                                lastAnimatedGeo = rawTarget
+                            } else {
+                                // Rider took a DIFFERENT road / shortcut (> 90m off current route):
+                                // 1) Trigger a rate-limited live OSRM reroute (max once per 10s)
+                                // 2) ALWAYS move arrow smoothly to real GPS right now — ZERO freeze!
+                                val nowMs = System.currentTimeMillis()
+                                if (activeRoad.size >= 2 && nowMs - lastRerouteMs >= 10_000L) {
+                                    lastRerouteMs = nowMs
+                                    rerouteTrigger++
+                                }
+
+                                lastRoadDistMeters = null
+                                val prev = lastAnimatedGeo
+                                if (prev == null) {
+                                    m.position = rawTarget
+                                    m.icon = createRiderArrowDrawable(context, lastBearingDeg, android.graphics.Color.parseColor("#1D4ED8"))
+                                    lastAnimatedGeo = rawTarget
+                                } else if (prev.distanceToAsDouble(rawTarget) > 4.0) {
+                                    val startDeg = lastBearingDeg
+                                    val targetDeg = computeBearingDeg(prev, rawTarget)
+                                    val angleDiff = shortestAngleDelta(startDeg, targetDeg)
+                                    val jumpDist = prev.distanceToAsDouble(rawTarget)
+                                    val animDur = when {
+                                        jumpDist > 150 -> 950L
+                                        jumpDist > 60 -> 1250L
+                                        else -> 1550L
+                                    }
+                                    activeAnimator?.cancel()
+                                    activeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                                        duration = animDur
+                                        interpolator = DecelerateInterpolator()
+                                        addUpdateListener { anim ->
+                                            val f = anim.animatedValue as Float
+                                            val cur = GeoPoint(
+                                                prev.latitude + (rawTarget.latitude - prev.latitude) * f,
+                                                prev.longitude + (rawTarget.longitude - prev.longitude) * f
+                                            )
+                                            val curDeg = startDeg + angleDiff * f
+                                            m.position = cur
+                                            m.icon = createRiderArrowDrawable(context, curDeg, android.graphics.Color.parseColor("#1D4ED8"))
+                                            lastAnimatedGeo = cur
+                                            lastBearingDeg = curDeg
+                                            map.invalidate()
+                                        }
+                                        start()
+                                    }
+                                }
                             }
                         }
                     }
@@ -660,6 +732,13 @@ private class RoadRouteTracker(private val pts: List<GeoPoint>) {
         if (out.size < 2) out.add(pts.last())
         return out
     }
+}
+
+private fun shortestAngleDelta(fromDeg: Float, toDeg: Float): Float {
+    var diff = (toDeg - fromDeg) % 360f
+    if (diff > 180f) diff -= 360f
+    if (diff < -180f) diff += 360f
+    return diff
 }
 
 private fun computeBearingDeg(from: GeoPoint, to: GeoPoint): Float {

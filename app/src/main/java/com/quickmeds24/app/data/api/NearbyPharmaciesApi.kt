@@ -195,6 +195,7 @@ data class EmailVerifyOtpRequestDto(
     @SerializedName("mode") val mode: String = "LOGIN",
     @SerializedName("fullName") val fullName: String? = null,
     @SerializedName("phone") val phone: String? = null,
+    @SerializedName("firebasePhoneIdToken") val firebasePhoneIdToken: String? = null,
     @SerializedName("devicePlatform") val devicePlatform: String = "ANDROID_USER"
 )
 

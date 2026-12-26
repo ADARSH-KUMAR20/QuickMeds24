@@ -24,6 +24,7 @@ object NotificationHelper {
 
     private const val CHANNEL_ID = "qm_user_updates_v2"
     private const val CHANNEL_NAME = "Order & Delivery Updates"
+    private val shownKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private fun getChimeUri(context: Context): Uri =
         Uri.parse("android.resource://${context.packageName}/${R.raw.order_update_chime}")
@@ -52,6 +53,7 @@ object NotificationHelper {
     }
 
     fun showSystemNotification(context: Context, push: InAppPushNotification) {
+        if (!shownKeys.add(push.id)) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         initChannel(context)
 
@@ -75,6 +77,7 @@ object NotificationHelper {
             .setSound(getChimeUri(context))
             .setVibrate(longArrayOf(0, 220, 120, 220))
             .setContentIntent(pendingIntent)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .build()
 

@@ -38,6 +38,8 @@ class RiderTrackingRepository(
     private var hasPushedAssigned = false
     private var hasPushedPickedUp = false
     private var hasPushedArrived = false
+    private var hasPushedDelivered = false
+    private val emittedMilestoneKeys = mutableSetOf<String>()
 
     private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
@@ -84,6 +86,7 @@ class RiderTrackingRepository(
             hasPushedAssigned = false
             hasPushedPickedUp = false
             hasPushedArrived = false
+            hasPushedDelivered = false
             _pushNotificationFlow.value = null
         }
         activeOrderId = orderId
@@ -169,36 +172,59 @@ class RiderTrackingRepository(
 
             if (orderStatusUpper != "ROUTING" && orderStatusUpper != "CANCELLED" && orderStatusUpper != "UNAVAILABLE_WITHIN_50KM" && !hasPushedAccepted) {
                 hasPushedAccepted = true
-                _pushNotificationFlow.value = InAppPushNotification(
-                    id = "push-accepted-${System.currentTimeMillis()}",
-                    title = "Order Accepted! ✅",
-                    message = "${dto.pharmacy.name} accepted your order and is packing it. Finding a Shiprocket rider now.",
-                    type = PushType.ORDER_CONFIRMED
-                )
+                val key = "$orderId:accepted"
+                if (emittedMilestoneKeys.add(key)) {
+                    _pushNotificationFlow.value = InAppPushNotification(
+                        id = key,
+                        title = "Order Accepted! ✅",
+                        message = "${dto.pharmacy.name} accepted your order and is packing it. Finding a Shiprocket rider now.",
+                        type = PushType.ORDER_CONFIRMED
+                    )
+                }
             } else if ((srStatus == "RIDER ASSIGNED" || srStatus == "OUT FOR PICKUP") && !hasPushedAssigned && dto.rider?.name != null) {
                 hasPushedAssigned = true
-                _pushNotificationFlow.value = InAppPushNotification(
-                    id = "push-assigned-${System.currentTimeMillis()}",
-                    title = "Rider Assigned! 🛵",
-                    message = "$riderLabel$vehicleLabel (${dto.shipment?.courierName ?: "Quick 2W"}) is heading to ${dto.pharmacy.name}.",
-                    type = PushType.ORDER_CONFIRMED
-                )
+                val key = "$orderId:assigned"
+                if (emittedMilestoneKeys.add(key)) {
+                    _pushNotificationFlow.value = InAppPushNotification(
+                        id = key,
+                        title = "Rider Assigned! 🛵",
+                        message = "$riderLabel$vehicleLabel (${dto.shipment?.courierName ?: "Quick 2W"}) is heading to ${dto.pharmacy.name}.",
+                        type = PushType.ORDER_CONFIRMED
+                    )
+                }
             } else if ((srStatus == "PICKED UP" || srStatus == "OUT FOR DELIVERY") && !hasPushedPickedUp) {
                 hasPushedPickedUp = true
-                _pushNotificationFlow.value = InAppPushNotification(
-                    id = "push-picked-${System.currentTimeMillis()}",
-                    title = "Medicines Handed to Rider! 📦",
-                    message = "$riderLabel collected your medicines from ${dto.pharmacy.name}. Heading to ${dto.delivery.area} (~${dto.rider?.etaMinutes ?: 5} min).",
-                    type = PushType.ORDER_PICKED
-                )
-            } else if ((srStatus == "RIDER REACHED DROP" || srStatus == "DELIVERED") && !hasPushedArrived) {
+                val key = "$orderId:picked"
+                if (emittedMilestoneKeys.add(key)) {
+                    _pushNotificationFlow.value = InAppPushNotification(
+                        id = key,
+                        title = "Medicines Handed to Rider! 📦",
+                        message = "$riderLabel collected your medicines from ${dto.pharmacy.name}. Heading to ${dto.delivery.area} (~${dto.rider?.etaMinutes ?: 5} min).",
+                        type = PushType.ORDER_PICKED
+                    )
+                }
+            } else if (srStatus == "RIDER REACHED DROP" && !hasPushedArrived) {
                 hasPushedArrived = true
-                _pushNotificationFlow.value = InAppPushNotification(
-                    id = "push-arrived-${System.currentTimeMillis()}",
-                    title = if (srStatus == "DELIVERED") "Order Delivered! ✅" else "Rider Arrived! 📍",
-                    message = "$riderLabel reached ${dto.delivery.area}. Drop OTP: ${dto.shipment?.dropOtp ?: dto.deliveryOtp}.",
-                    type = PushType.DRIVER_ARRIVED
-                )
+                val key = "$orderId:arrived"
+                if (emittedMilestoneKeys.add(key)) {
+                    _pushNotificationFlow.value = InAppPushNotification(
+                        id = key,
+                        title = "Rider Arrived! 📍",
+                        message = "$riderLabel reached ${dto.delivery.area}. Drop OTP: ${dto.shipment?.dropOtp?.takeIf { it.isNotBlank() } ?: dto.deliveryOtp}.",
+                        type = PushType.DRIVER_ARRIVED
+                    )
+                }
+            } else if (srStatus == "DELIVERED" && !hasPushedDelivered) {
+                hasPushedDelivered = true
+                val key = "$orderId:delivered"
+                if (emittedMilestoneKeys.add(key)) {
+                    _pushNotificationFlow.value = InAppPushNotification(
+                        id = key,
+                        title = "Order Delivered! ✅",
+                        message = "$riderLabel delivered your medicines at ${dto.delivery.area}.",
+                        type = PushType.DRIVER_ARRIVED
+                    )
+                }
             }
 
             srStatus == "DELIVERED" || srStatus == "CANCELED" || srStatus == "CANCELLED"
