@@ -392,20 +392,42 @@ fun LiveTrackingScreen(
                                 color = Slate800
                             )
                         }
+                        if (!t.awbCode.isNullOrBlank() && (t.trackingMode ?: "mock").equals("live", ignoreCase = true)) {
+                            TextButton(
+                                onClick = {
+                                    val url = "https://shiprocket.co/tracking/${t.awbCode}"
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                },
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Icon(Icons.Default.OpenInNew, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Open Shiprocket Live Tracking",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PrimaryBlue
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Interactive Live Map View matching Image 10 with Rapido continuous tracking
+            // Simple auto-fitting Live Map (Rider -> Medical Shop -> You)
             InteractiveMapView(
                 currentLocation = t.currentLocation,
                 routeCoordinates = t.routeCoordinates,
                 targetedPharmacy = t.targetedPharmacy,
-                destinationArea = destinationArea,
+                destinationArea = t.deliveryArea ?: destinationArea,
                 isContinuous = t.isContinuousActive,
                 frequencySec = t.updateFrequencySeconds,
                 isMedicinePickedUp = t.isMedicinePickedUp,
                 speedKmh = t.speedKmh,
+                trackingStatus = t.status,
+                riderName = t.rider.name,
+                distanceRemainingKm = t.distanceRemainingKm,
+                etaMinutes = t.etaMinutes,
                 onMapClick = onMapClick,
                 onRefreshClick = onRefreshClick
             )
@@ -467,27 +489,48 @@ fun LiveTrackingScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "Medicine Picked Up?", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Slate600)
-                        if (t.isMedicinePickedUp) {
-                            Box(
-                                modifier = Modifier
-                                    .background(AccentGreenLight, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "YES • Picked at ${t.pickedUpTime ?: "11:28 AM"}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AccentGreen
-                                )
+                        Text(text = "Reached Medical Shop?", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Slate600)
+                        when {
+                            t.isMedicinePickedUp -> {
+                                Box(
+                                    modifier = Modifier
+                                        .background(AccentGreenLight, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "YES • Picked up${t.pickedUpTime?.let { " ($it)" } ?: ""}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AccentGreen
+                                    )
+                                }
                             }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .background(AccentAmberLight, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(text = "En route to Store", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+                            t.status == com.quickmeds24.app.data.model.TrackingStatus.ARRIVED_AT_PHARMACY -> {
+                                Box(
+                                    modifier = Modifier
+                                        .background(AccentAmberLight, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(text = "YES • Collecting order", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+                                }
+                            }
+                            t.status == com.quickmeds24.app.data.model.TrackingStatus.ORDER_PLACED -> {
+                                Box(
+                                    modifier = Modifier
+                                        .background(PrimaryBlueLight, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(text = "Assigning rider…", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                                }
+                            }
+                            else -> {
+                                Box(
+                                    modifier = Modifier
+                                        .background(AccentAmberLight, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(text = "NO • Heading to shop", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+                                }
                             }
                         }
                     }
@@ -573,32 +616,46 @@ fun LiveTrackingScreen(
                             }
                         }
 
-                        // Call & Chat Action Buttons matching Image 10
+                        // Call & Chat Action Buttons (safely enabled only when rider phone is available)
+                        val cleanRiderPhone = t.rider.phone.filter { it.isDigit() || it == '+' }
+                        val hasValidPhone = cleanRiderPhone.count { it.isDigit() } >= 10
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IconButton(
+                                enabled = hasValidPhone,
                                 onClick = {
-                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${t.rider.phone}"))
+                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanRiderPhone"))
                                     context.startActivity(intent)
                                 },
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(PrimaryBlueLight)
+                                    .background(if (hasValidPhone) PrimaryBlueLight else Slate100)
                             ) {
-                                Icon(Icons.Default.Phone, contentDescription = "Call", tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Default.Phone,
+                                    contentDescription = "Call",
+                                    tint = if (hasValidPhone) PrimaryBlue else Slate400,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
 
                             IconButton(
+                                enabled = hasValidPhone,
                                 onClick = {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("sms:${t.rider.phone}"))
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("sms:$cleanRiderPhone"))
                                     context.startActivity(intent)
                                 },
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(PrimaryBlueLight)
+                                    .background(if (hasValidPhone) PrimaryBlueLight else Slate100)
                             ) {
-                                Icon(Icons.Default.Chat, contentDescription = "Chat", tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Default.Chat,
+                                    contentDescription = "Chat",
+                                    tint = if (hasValidPhone) PrimaryBlue else Slate400,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -636,14 +693,16 @@ fun LiveTrackingScreen(
                 }
             }
 
-            // Quick Simulation Reset button
-            TextButton(
-                onClick = onResetSimulation,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            ) {
-                Icon(Icons.Default.RestartAlt, contentDescription = null, tint = Slate500, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(text = "Reset Rider Simulation", color = Slate600, fontSize = 11.sp)
+            // Show Simulation Reset ONLY for offline legacy demo orders
+            if (t.shiprocketShipmentId == null) {
+                TextButton(
+                    onClick = onResetSimulation,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, tint = Slate500, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(text = "Reset Rider Simulation", color = Slate600, fontSize = 11.sp)
+                }
             }
         }
     }

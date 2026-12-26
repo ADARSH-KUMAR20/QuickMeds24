@@ -35,6 +35,8 @@ object ApiClient {
         val original = chain.request()
         val path = original.url.encodedPath
         val isPublicAuthCall = path.endsWith("/auth/firebase-phone") ||
+            path.endsWith("/auth/email/send-otp") ||
+            path.endsWith("/auth/email/verify-otp") ||
             path.endsWith("/auth/refresh") ||
             path.endsWith("/auth/logout")
 
@@ -51,7 +53,11 @@ object ApiClient {
 
     private val tokenAuthenticator = Authenticator { _: Route?, response: Response ->
         val path = response.request.url.encodedPath
-        if (path.endsWith("/auth/firebase-phone") || path.endsWith("/auth/refresh")) {
+        if (path.endsWith("/auth/firebase-phone") ||
+            path.endsWith("/auth/email/send-otp") ||
+            path.endsWith("/auth/email/verify-otp") ||
+            path.endsWith("/auth/refresh")
+        ) {
             return@Authenticator null
         }
 

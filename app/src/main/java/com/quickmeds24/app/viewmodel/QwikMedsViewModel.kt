@@ -9,6 +9,8 @@ import com.quickmeds24.app.data.api.ConfirmPaymentRequestDto
 import com.quickmeds24.app.data.api.CreateOrderItemDto
 import com.quickmeds24.app.data.api.CreateOrderRequestDto
 import com.quickmeds24.app.data.api.CreateOrderResponseDto
+import com.quickmeds24.app.data.api.EmailSendOtpRequestDto
+import com.quickmeds24.app.data.api.EmailVerifyOtpRequestDto
 import com.quickmeds24.app.data.api.FirebasePhoneLoginRequestDto
 import com.quickmeds24.app.data.api.LogoutRequestDto
 import com.quickmeds24.app.data.api.PlacePrediction
@@ -173,8 +175,11 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     // Delivery Partner Fee / Rider Pay fixed at ₹30.00
     val riderPay: Double = 30.0
 
-    // Auth: Real Firebase Phone Auth + Backend JWT Access/Refresh Session
+    // Auth: Live Email OTP (Brevo) + Backend JWT Access/Refresh Session
     val userPhone = MutableStateFlow(TokenManager.userPhone ?: userPrefs.userPhone)
+    val userEmail = MutableStateFlow("")
+    val regFullName = MutableStateFlow("")
+    val authMode = MutableStateFlow("LOGIN")
     val otpDigits = MutableStateFlow(listOf("", "", "", "", "", ""))
     private val _isSendingOtp = MutableStateFlow(false)
     val isSendingOtp: StateFlow<Boolean> = _isSendingOtp.asStateFlow()
@@ -231,7 +236,7 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
     private fun observeSessionExpiry() {
         viewModelScope.launch {
             TokenManager.sessionExpiredEvents.collect {
-                _authError.value = "Session expired. Please verify your phone number again."
+                _authError.value = "Session expired. Please sign in with your email again."
                 userPrefs.isLoggedIn = false
                 navigationStack.clear()
                 navigationStack.add("get_started")
@@ -252,6 +257,124 @@ class QwikMedsViewModel(application: Application) : AndroidViewModel(application
 
     fun clearAuthError() {
         _authError.value = null
+    }
+
+    private fun extractApiErrorMessage(e: Throwable, fallback: String): String {
+        if (e is retrofit2.HttpException) {
+            val raw = try { e.response()?.errorBody()?.string() } catch (_: Exception) { null }
+            if (!raw.isNullOrBlank()) {
+                try {
+                    val obj = org.json.JSONObject(raw)
+                    val msg = obj.opt("message")
+                    if (msg is org.json.JSONArray && msg.length() > 0) return msg.optString(0)
+                    if (msg is String && msg.isNotBlank()) return msg
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return e.message?.takeIf { it.isNotBlank() } ?: fallback
+    }
+
+    fun sendEmailOtp(
+        email: String,
+        mode: String,
+        fullName: String? = null,
+        phone: String? = null,
+        isResend: Boolean = false
+    ) {
+        val cleanEmail = email.trim().lowercase()
+        val normalizedMode = if (mode.uppercase() == "REGISTER") "REGISTER" else "LOGIN"
+        val cleanName = fullName?.trim().takeIf { !it.isNullOrBlank() }
+        val cleanPhone = phone?.trim().takeIf { !it.isNullOrBlank() }
+
+        userEmail.value = cleanEmail
+        authMode.value = normalizedMode
+        if (cleanName != null) regFullName.value = cleanName
+        if (cleanPhone != null) userPhone.value = cleanPhone
+
+        _isSendingOtp.value = true
+        _authError.value = null
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                ApiClient.nearbyPharmaciesApi.sendEmailOtp(
+                    EmailSendOtpRequestDto(
+                        email = cleanEmail,
+                        mode = normalizedMode,
+                        fullName = cleanName
+                    )
+                )
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _isSendingOtp.value = false
+                    if (!isResend) {
+                        navigateTo("otp")
+                    }
+                }
+            } catch (e: Exception) {
+                val message = extractApiErrorMessage(
+                    e,
+                    "Unable to send OTP to $cleanEmail. Please try again."
+                )
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _isSendingOtp.value = false
+                    _authError.value = message
+                }
+            }
+        }
+    }
+
+    fun verifyEmailOtp(otpCode: String) {
+        val cleanEmail = userEmail.value.trim().lowercase()
+        val normalizedMode = authMode.value
+        val cleanName = regFullName.value.trim().takeIf { it.isNotBlank() }
+        val cleanPhone = userPhone.value.trim().takeIf { it.isNotBlank() }
+
+        _isVerifyingOtp.value = true
+        _authError.value = null
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val res = ApiClient.nearbyPharmaciesApi.verifyEmailOtp(
+                    EmailVerifyOtpRequestDto(
+                        email = cleanEmail,
+                        otp = otpCode.filter { it.isDigit() }.take(6),
+                        mode = normalizedMode,
+                        fullName = cleanName,
+                        phone = cleanPhone,
+                        devicePlatform = "ANDROID_USER"
+                    )
+                )
+                TokenManager.saveSession(
+                    accessToken = res.accessToken,
+                    refreshToken = res.refreshToken,
+                    expiresInSeconds = res.expiresInSeconds,
+                    userId = res.user.id,
+                    userPhone = res.user.phone,
+                    userName = res.user.fullName
+                )
+                userPrefs.isLoggedIn = true
+                userPrefs.userPhone = res.user.phone ?: cleanPhone ?: userPrefs.userPhone
+                userPrefs.userName = res.user.fullName
+                userPhone.value = res.user.phone ?: cleanPhone ?: userPhone.value
+
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _isVerifyingOtp.value = false
+                    refreshUserOrderHistory()
+                    navigationStack.clear()
+                    navigationStack.add("location")
+                    _currentScreen.value = "location"
+                }
+            } catch (e: Exception) {
+                val message = extractApiErrorMessage(
+                    e,
+                    "Incorrect or expired OTP. Please try again."
+                )
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _isVerifyingOtp.value = false
+                    _authError.value = message
+                }
+            }
+        }
     }
 
     fun sendPhoneOtp(activity: Activity, e164Phone: String, isResend: Boolean = false) {

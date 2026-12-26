@@ -15,42 +15,15 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+        resValue("string", "app_name", "QwikMeds 24")
+        buildConfigField("String", "ENV_NAME", "\"prod\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://api.qwikmeds24.com/\"")
+        buildConfigField("String", "WS_BASE_URL", "\"wss://api.qwikmeds24.com/\"")
+        manifestPlaceholders["usesCleartextTraffic"] = false
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
-        }
-    }
-
-    flavorDimensions += "env"
-    productFlavors {
-        create("localStaging") {
-            dimension = "env"
-            applicationIdSuffix = ".localstaging"
-            versionNameSuffix = "-local"
-            resValue("string", "app_name", "QwikMeds24 Local")
-            buildConfigField("String", "ENV_NAME", "\"localStaging\"")
-            buildConfigField("String", "API_BASE_URL", "\"http://10.26.207.236:4000/\"")
-            buildConfigField("String", "WS_BASE_URL", "\"ws://10.26.207.236:4000/\"")
-            manifestPlaceholders["usesCleartextTraffic"] = true
-        }
-        create("staging") {
-            dimension = "env"
-            applicationIdSuffix = ".staging"
-            versionNameSuffix = "-staging"
-            resValue("string", "app_name", "QwikMeds24 Staging")
-            buildConfigField("String", "ENV_NAME", "\"staging\"")
-            buildConfigField("String", "API_BASE_URL", "\"https://baking-deserve-ordering-limitation.trycloudflare.com/\"")
-            buildConfigField("String", "WS_BASE_URL", "\"wss://baking-deserve-ordering-limitation.trycloudflare.com/\"")
-            manifestPlaceholders["usesCleartextTraffic"] = false
-        }
-        create("prod") {
-            dimension = "env"
-            resValue("string", "app_name", "QwikMeds 24")
-            buildConfigField("String", "ENV_NAME", "\"prod\"")
-            buildConfigField("String", "API_BASE_URL", "\"https://api.quickmeds24.com/\"")
-            buildConfigField("String", "WS_BASE_URL", "\"wss://api.quickmeds24.com/\"")
-            manifestPlaceholders["usesCleartextTraffic"] = false
         }
     }
 
@@ -123,6 +96,9 @@ dependencies {
 
     // Image loading for Compose
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Native OpenStreetMap SDK (fast 60fps street maps, zero WebView, zero billing)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
 
     // WorkManager for background sync
     implementation("androidx.work:work-runtime-ktx:2.9.1")

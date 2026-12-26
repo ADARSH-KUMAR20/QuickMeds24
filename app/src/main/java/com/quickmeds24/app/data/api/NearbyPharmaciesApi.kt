@@ -106,6 +106,12 @@ interface NearbyPharmaciesApi {
         @Query("limit") limit: Int = 20
     ): MedicineSearchResponse
 
+    @GET("api/v1/medicines/{id}")
+    suspend fun getMedicineDetail(
+        @Path("id") medicineId: String,
+        @Query("pharmacyId") pharmacyId: String? = null
+    ): MedicineDetailResponseDto
+
     @POST("api/v1/orders/create")
     suspend fun createOrder(@Body request: CreateOrderRequestDto): CreateOrderResponseDto
 
@@ -139,6 +145,16 @@ interface NearbyPharmaciesApi {
         @Body request: FirebasePhoneLoginRequestDto
     ): AuthTokensResponseDto
 
+    @POST("api/v1/auth/email/send-otp")
+    suspend fun sendEmailOtp(
+        @Body request: EmailSendOtpRequestDto
+    ): EmailSendOtpResponseDto
+
+    @POST("api/v1/auth/email/verify-otp")
+    suspend fun verifyEmailOtp(
+        @Body request: EmailVerifyOtpRequestDto
+    ): AuthTokensResponseDto
+
     @POST("api/v1/auth/refresh")
     suspend fun refreshSession(
         @Body request: RefreshTokenRequestDto
@@ -157,6 +173,29 @@ data class FirebasePhoneLoginRequestDto(
     @SerializedName("firebaseIdToken") val firebaseIdToken: String,
     @SerializedName("devicePlatform") val devicePlatform: String = "ANDROID_USER",
     @SerializedName("fullName") val fullName: String? = null
+)
+
+data class EmailSendOtpRequestDto(
+    @SerializedName("email") val email: String,
+    @SerializedName("mode") val mode: String = "LOGIN",
+    @SerializedName("fullName") val fullName: String? = null
+)
+
+data class EmailSendOtpResponseDto(
+    @SerializedName("ok") val ok: Boolean,
+    @SerializedName("email") val email: String,
+    @SerializedName("mode") val mode: String,
+    @SerializedName("expiresInSeconds") val expiresInSeconds: Int,
+    @SerializedName("message") val message: String
+)
+
+data class EmailVerifyOtpRequestDto(
+    @SerializedName("email") val email: String,
+    @SerializedName("otp") val otp: String,
+    @SerializedName("mode") val mode: String = "LOGIN",
+    @SerializedName("fullName") val fullName: String? = null,
+    @SerializedName("phone") val phone: String? = null,
+    @SerializedName("devicePlatform") val devicePlatform: String = "ANDROID_USER"
 )
 
 data class RefreshTokenRequestDto(
@@ -351,4 +390,81 @@ data class OrderTrackingResponseDto(
     @SerializedName("routingExpiresAt") val routingExpiresAt: String? = null,
     @SerializedName("routingElapsedSeconds") val routingElapsedSeconds: Int? = null,
     @SerializedName("autoCancelRemainingSeconds") val autoCancelRemainingSeconds: Int? = null
+)
+
+data class SafetyAdviceDto(
+    @SerializedName("severity") val severity: String? = null,
+    @SerializedName("description") val description: String? = null
+)
+
+data class DrugFaqItemDto(
+    @SerializedName("question") val question: String? = null,
+    @SerializedName("answer") val answer: String? = null,
+    @SerializedName("q") val q: String? = null,
+    @SerializedName("a") val a: String? = null
+)
+
+data class MedicineClinicalDetailsDto(
+    @SerializedName("product_id") val productId: String? = null,
+    @SerializedName("product_name") val productName: String? = null,
+    @SerializedName("product_type") val productType: String? = null,
+    @SerializedName("composition") val composition: String? = null,
+    @SerializedName("marketing_company") val marketingCompany: String? = null,
+    @SerializedName("manufacturing_company") val manufacturingCompany: String? = null,
+    @SerializedName("packaging") val packaging: String? = null,
+    @SerializedName("package") val packageType: String? = null,
+    @SerializedName("qty") val qty: String? = null,
+    @SerializedName("product_form") val productForm: String? = null,
+    @SerializedName("mrp") val mrp: Double? = null,
+    @SerializedName("product_information") val productInformation: String? = null,
+    @SerializedName("product_usage") val productUsage: String? = null,
+    @SerializedName("benefits") val benefits: String? = null,
+    @SerializedName("side_effects") val sideEffects: String? = null,
+    @SerializedName("how_it_works") val howItWorks: String? = null,
+    @SerializedName("alcohol_interaction") val alcoholInteraction: SafetyAdviceDto? = null,
+    @SerializedName("pregnancy") val pregnancy: SafetyAdviceDto? = null,
+    @SerializedName("breastfeeding") val breastfeeding: SafetyAdviceDto? = null,
+    @SerializedName("driving") val driving: SafetyAdviceDto? = null,
+    @SerializedName("kidney") val kidney: SafetyAdviceDto? = null,
+    @SerializedName("liver") val liver: SafetyAdviceDto? = null,
+    @SerializedName("missed_dose") val missedDose: String? = null,
+    @SerializedName("faq") val faq: List<DrugFaqItemDto>? = null,
+    @SerializedName("chemical_class") val chemicalClass: String? = null,
+    @SerializedName("habit_forming") val habitForming: String? = null,
+    @SerializedName("category_name") val categoryName: String? = null,
+    @SerializedName("action_class") val actionClass: String? = null
+)
+
+data class MedicineSubstituteDto(
+    @SerializedName("medicine_id") val medicineId: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("manufacturer") val manufacturer: String,
+    @SerializedName("price") val price: Double,
+    @SerializedName("image_url") val imageUrl: String? = null
+)
+
+data class MedicineDetailResponseDto(
+    @SerializedName("medicine_id") val medicineId: String,
+    @SerializedName("brand_name") val brandName: String,
+    @SerializedName("generic_name") val genericName: String,
+    @SerializedName("composition") val composition: String,
+    @SerializedName("strength") val strength: String? = null,
+    @SerializedName("dosage_form") val dosageForm: String,
+    @SerializedName("pack_size") val packSize: String,
+    @SerializedName("manufacturer") val manufacturer: String,
+    @SerializedName("category") val category: String,
+    @SerializedName("prescription_required") val prescriptionRequired: Boolean,
+    @SerializedName("description") val description: String = "",
+    @SerializedName("image_url") val imageUrl: String? = null,
+    @SerializedName("image_urls") val imageUrls: List<String> = emptyList(),
+    @SerializedName("tags") val tags: List<String> = emptyList(),
+    @SerializedName("standard_mrp") val standardMrp: Double = 0.0,
+    @SerializedName("brand_catalog_id") val brandCatalogId: String? = null,
+    @SerializedName("match_type") val matchType: String? = null,
+    @SerializedName("external_product_id") val externalProductId: String? = null,
+    @SerializedName("matched_product_name") val matchedProductName: String? = null,
+    @SerializedName("matched_company") val matchedCompany: String? = null,
+    @SerializedName("enrichment_status") val enrichmentStatus: String? = null,
+    @SerializedName("clinical_details") val clinicalDetails: MedicineClinicalDetailsDto? = null,
+    @SerializedName("substitutes") val substitutes: List<MedicineSubstituteDto> = emptyList()
 )

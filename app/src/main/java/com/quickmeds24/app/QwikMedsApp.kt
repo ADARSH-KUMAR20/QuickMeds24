@@ -48,10 +48,12 @@ fun QwikMedsApp(
     val orderError by appViewModel.orderError.collectAsState()
     val showBlinkitConfirmation by appViewModel.showBlinkitConfirmation.collectAsState()
     val userPhone by appViewModel.userPhone.collectAsState()
+    val userEmail by appViewModel.userEmail.collectAsState()
+    val regFullName by appViewModel.regFullName.collectAsState()
+    val authMode by appViewModel.authMode.collectAsState()
     val isSendingOtp by appViewModel.isSendingOtp.collectAsState()
     val isVerifyingOtp by appViewModel.isVerifyingOtp.collectAsState()
     val authError by appViewModel.authError.collectAsState()
-    val autoFilledOtp by appViewModel.autoFilledOtp.collectAsState()
     val deliveredOrders by appViewModel.deliveredOrders.collectAsState()
     val isRefreshing by appViewModel.isRefreshing.collectAsState()
     val selectedPharmacyFilter by appViewModel.selectedPharmacyFilter.collectAsState()
@@ -79,28 +81,38 @@ fun QwikMedsApp(
             )
 
             "get_started" -> GetStartedScreen(
+                initialEmail = userEmail,
+                initialFullName = regFullName,
                 initialPhone = userPhone,
+                initialMode = authMode,
                 isSendingOtp = isSendingOtp,
                 authError = authError,
-                onSendOtp = { e164Phone ->
-                    val activity = context as? android.app.Activity
-                    if (activity != null) {
-                        appViewModel.sendPhoneOtp(activity, e164Phone, isResend = false)
-                    }
+                onSendEmailOtp = { email, mode, fullName, phone ->
+                    appViewModel.sendEmailOtp(
+                        email = email,
+                        mode = mode,
+                        fullName = fullName,
+                        phone = phone,
+                        isResend = false
+                    )
                 },
                 onClearError = { appViewModel.clearAuthError() }
             )
 
             "otp" -> OtpScreen(
-                phoneNumber = userPhone,
-                autoFilledOtp = autoFilledOtp,
+                emailAddress = userEmail,
                 isVerifying = isVerifyingOtp,
                 authError = authError,
-                onVerifyOtp = { code -> appViewModel.verifyManualOtp(code) },
+                onVerifyOtp = { code -> appViewModel.verifyEmailOtp(code) },
                 onResendOtp = {
-                    val activity = context as? android.app.Activity
-                    if (activity != null && userPhone.isNotBlank()) {
-                        appViewModel.sendPhoneOtp(activity, userPhone, isResend = true)
+                    if (userEmail.isNotBlank()) {
+                        appViewModel.sendEmailOtp(
+                            email = userEmail,
+                            mode = authMode,
+                            fullName = regFullName.takeIf { it.isNotBlank() },
+                            phone = userPhone.takeIf { it.isNotBlank() },
+                            isResend = true
+                        )
                     }
                 },
                 onClearError = { appViewModel.clearAuthError() },
