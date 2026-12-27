@@ -29,10 +29,7 @@ class RiderTrackingViewModel(
 
     fun startTracking(orderId: String, forceReset: Boolean = false) {
         if (orderId.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.setScreenVisibility(true, orderId)
-            repository.startTracking(orderId, forceReset)
-        }
+        repository.startTracking(orderId, forceReset)
     }
 
     fun stopTracking() {
@@ -43,46 +40,33 @@ class RiderTrackingViewModel(
 
     override fun onResume(owner: LifecycleOwner) {
         super.onResume(owner)
-        // User on screen: High-frequency updates ONLY if tracking is actively engaged
         if (repository.isTrackingActive()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                repository.setScreenVisibility(true)
-            }
+            repository.setScreenVisibility(true)
         }
     }
 
     override fun onPause(owner: LifecycleOwner) {
         super.onPause(owner)
-        // User off screen: Throttles only if tracking is active
         if (repository.isTrackingActive()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                repository.setScreenVisibility(false)
-            }
+            repository.setScreenVisibility(false)
         }
     }
 
     fun onMapClicked(orderId: String) {
-        // Force immediate location update and activate continuous mode
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.triggerManualRefresh(orderId)
-        }
+        repository.triggerManualRefresh(orderId)
     }
 
     fun setBackgroundCadence(seconds: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.setBackgroundThrottledSeconds(seconds)
-        }
+        repository.setBackgroundThrottledSeconds(seconds)
     }
 
     fun resetSimulation(orderId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.resetSimulation(orderId)
-        }
+        repository.resetSimulation(orderId)
     }
 
     override fun onCleared() {
         super.onCleared()
-        repository.stopTracking()
+        repository.destroy()
     }
 }
 

@@ -35,6 +35,9 @@ import com.quickmeds24.app.ui.components.QwikMedsHeader
 import com.quickmeds24.app.ui.components.QwikMedsPillCapsule
 import com.quickmeds24.app.utils.FirebasePhoneAuthHelper
 
+// Flip to true when Firebase Blaze / SMS OTP provider is ready
+private const val REQUIRE_PHONE_OTP = false
+
 private fun Context.findActivity(): Activity? {
     var ctx: Context? = this
     while (ctx is ContextWrapper) {
@@ -82,7 +85,7 @@ fun GetStartedScreen(
     val isPhoneVerified = isValidPhone && verifiedPhoneE164 == e164Phone
 
     val canSubmit = if (mode == "REGISTER") {
-        isValidName && isValidEmail && isPhoneVerified && !isSendingOtp
+        isValidName && isValidEmail && isValidPhone && (!REQUIRE_PHONE_OTP || isPhoneVerified) && !isSendingOtp
     } else {
         isValidEmail && !isSendingOtp
     }
@@ -94,7 +97,7 @@ fun GetStartedScreen(
             "Enter a valid Indian mobile number starting with 6, 7, 8, or 9."
         mode == "REGISTER" && phoneDigits.isNotEmpty() && phoneDigits.length < 10 ->
             "${10 - phoneDigits.length} more digit(s) required for phone number."
-        mode == "REGISTER" && isValidPhone && !isPhoneVerified ->
+        REQUIRE_PHONE_OTP && mode == "REGISTER" && isValidPhone && !isPhoneVerified ->
             "Tap Verify next to your mobile number to confirm it via SMS OTP."
         else -> null
     }
@@ -213,7 +216,7 @@ fun GetStartedScreen(
             if (mode == "REGISTER") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Mobile Number (SMS OTP verified)",
+                        text = if (REQUIRE_PHONE_OTP) "Mobile Number (SMS OTP verified)" else "Mobile Number (10-digit Indian)",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate700
@@ -233,7 +236,7 @@ fun GetStartedScreen(
                                     width = 1.5.dp,
                                     color = when {
                                         phoneDigits.length == 10 && !isValidPhone -> Color(0xFFDC2626)
-                                        isPhoneVerified -> AccentGreen
+                                        isPhoneVerified || (!REQUIRE_PHONE_OTP && isValidPhone) -> AccentGreen
                                         isValidPhone -> PrimaryBlue
                                         else -> Slate200
                                     },
@@ -296,7 +299,8 @@ fun GetStartedScreen(
                             )
                         }
 
-                        if (isPhoneVerified) {
+                        if (REQUIRE_PHONE_OTP) {
+                            if (isPhoneVerified) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -355,9 +359,10 @@ fun GetStartedScreen(
                                 }
                             }
                         }
+                        }
                     }
 
-                    if (phoneOtpSent && !isPhoneVerified) {
+                    if (REQUIRE_PHONE_OTP && phoneOtpSent && !isPhoneVerified) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

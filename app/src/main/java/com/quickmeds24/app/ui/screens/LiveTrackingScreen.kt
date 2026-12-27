@@ -428,6 +428,7 @@ fun LiveTrackingScreen(
                 riderName = t.rider.name,
                 distanceRemainingKm = t.distanceRemainingKm,
                 etaMinutes = t.etaMinutes,
+                lastUpdatedTimestamp = t.lastUpdatedTimestamp,
                 onMapClick = onMapClick,
                 onRefreshClick = onRefreshClick
             )
